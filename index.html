@@ -162,11 +162,12 @@
   var captionBorn = 0;
   var RAMP = " .:-=+*#%@";
   var toastTimer = 0;
-  /* cursor interaction: particles are pushed out of a circle around the
-     pointer (dark void + bright dotted rim), swirl slightly, get dragged
-     by the pointer's wake, and spring back home when it moves away */
+  /* cursor interaction: particles are pushed out of a SMALL circle around
+     the pointer (dark void about 1/5 of the portrait width, spiky dotted
+     rim of compressed particles), swirl slightly, get dragged a little by
+     the pointer's wake, and spring back home when it moves away */
   var pointer = { active: false, x: -9999, y: -9999, tx: -9999, ty: -9999,
-                  vx: 0, vy: 0, speed: 0, radius: 110, lastT: 0 };
+                  vx: 0, vy: 0, speed: 0, radius: 46, lastT: 0 };
   var anyDisplaced = false;
 
   function showToast(msg) {
@@ -458,15 +459,17 @@
       pointer.vx *= Math.exp(-2.6 * pdt);
       pointer.vy *= Math.exp(-2.6 * pdt);
     }
-    var baseR = Math.max(52, Math.min(96, Math.min(W, H) * 0.105));
-    var targetR = baseR * (1 + Math.min(0.4, pointer.speed / 2600));
-    var rRate = targetR > pointer.radius ? 9 : 3;   // fast sweep = bigger wake
-    pointer.radius += (targetR - pointer.radius) * (1 - Math.exp(-rRate * pdt));
-    var R = pointer.radius, Ri = R * 1.3, Ri2 = Ri * Ri;
-    var swirlAmt = 0.34 + Math.min(0.4, pointer.speed / 3200);
+    /* Void radius ~1/10 of portrait width (diameter ~1/5), clamped to
+       36-54px so it stays small on every screen. Fast movement adds at
+       most 6% — the void must never balloon and erase the face. */
+    var baseR = rect.w ? Math.max(36, Math.min(54, rect.w * 0.10)) : 46;
+    var targetR = baseR * (1 + Math.min(0.06, pointer.speed / 9000));
+    pointer.radius += (targetR - pointer.radius) * (1 - Math.exp(-12 * pdt));
+    var R = pointer.radius, Ri = R * 2.05, Ri2 = Ri * Ri;
+    var swirlAmt = 0.10 + Math.min(0.08, pointer.speed / 9000);
     var interact = pointer.active || anyDisplaced;
     anyDisplaced = false;
-    var springK = 150, springC = 16.5;
+    var springK = 140, springC = 15.5;
 
     for (i = 0; i < particles.length; i++) {
       p = particles[i];
@@ -535,21 +538,31 @@
             else { dirX = mdx / md; dirY = mdy / md; }
             var push;
             if (md < R) {
-              // land on a ring just outside R -> clean circular void,
-              // displaced particles pile up as a dense dotted rim
-              push = R * 1.05 - md;
+              /* Compress the disc inside the void into a spiky band just
+                 outside R: radial order is preserved (centre -> inner
+                 edge, edge -> outer band) and a per-particle jitter
+                 spreads the landing radius, so the rim reads as dotted
+                 radial streaks instead of one solid ring. */
+              var q = md / R;
+              var hsh = Math.sin(p.phase * 78.233) * 43758.5453;
+              hsh = hsh - Math.floor(hsh);
+              var landR = R * (1.02 + 0.34 * Math.pow(q, 1.35)) + (hsh - 0.5) * cell * 1.7;
+              push = landR - md;
             } else {
+              /* Outside the void the push decays steeply, so nearby
+                 features bend around the void and the rest of the
+                 portrait stays intact. Continuous with the band edge. */
               var u = (md - R) / (Ri - R);
-              push = R * 0.05 * (1 - u) * (1 - u);
+              push = R * 0.36 * Math.pow(1 - u, 2.2);
             }
             var fall = Math.max(0, 1 - md / Ri);
             var swirl = push * swirlAmt * fall;
             desOx = dirX * push - dirY * swirl;
             desOy = dirY * push + dirX * swirl;
-            // wake: fast cursor drags nearby particles along its path
-            var wake = fall * fall * 0.045;
-            desOx += Math.max(-34, Math.min(34, pointer.vx * wake));
-            desOy += Math.max(-34, Math.min(34, pointer.vy * wake));
+            // wake: fast cursor drags nearby particles a little along its path
+            var wake = fall * fall * 0.018;
+            desOx += Math.max(-14, Math.min(14, pointer.vx * wake));
+            desOy += Math.max(-14, Math.min(14, pointer.vy * wake));
           }
         }
         if (desOx !== 0 || desOy !== 0 ||
@@ -567,8 +580,10 @@
           var disp = Math.sqrt(p.ox * p.ox + p.oy * p.oy);
           glow = Math.min(1, disp / (R * 0.55));
           px += p.ox; py += p.oy;
-          scale *= 1 + 0.55 * glow;                    // rim particles swell
-          alpha = Math.min(1, alpha * (1 + 0.6 * glow) + 0.18 * glow);
+          /* Barely any swell/brightening: the rim must stay dotted
+             particles, never merge into a thick solid ring. */
+          scale *= 1 + 0.10 * glow;
+          alpha = Math.min(1, alpha * (1 + 0.08 * glow));
         }
       }
       if (hidden) continue;
@@ -579,8 +594,8 @@
       if (mode === "drone") {
         var r = dotR * scale * (0.55 + 0.45 * Math.min(1, p.lum / 180));
         ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
-        if ((p.lum > 165 && animStyle !== "static") || glow > 0.3) { // soft glow
-          ctx.globalAlpha *= glow > 0.3 ? 0.3 * glow : 0.22;
+        if (p.lum > 165 && animStyle !== "static" && glow < 0.25) { // soft glow (not on displaced rim particles)
+          ctx.globalAlpha *= 0.22;
           ctx.beginPath(); ctx.arc(px, py, r * 2.5, 0, Math.PI * 2); ctx.fill();
         }
       } else {
