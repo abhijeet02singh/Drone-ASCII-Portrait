@@ -14,7 +14,7 @@
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
   .pill {
     position: fixed; z-index: 5; background: rgba(18,18,22,.72);
     border: 1px solid rgba(255,255,255,.09); border-radius: 999px;
@@ -91,7 +91,7 @@
 <canvas id="scene" aria-label="Drone light portrait canvas"></canvas>
 
 <div class="pill" id="credit">Developed by Abhijeet</div>
-<div class="pill" id="hint">Showing demo artwork — click <b>Upload Photo</b> or drop an image anywhere</div>
+<div class="pill" id="hint">Showing demo artwork — click <b>Upload Photo</b>, drop an image, or move your cursor over the portrait</div>
 
 <div id="panel" role="toolbar" aria-label="Portrait controls">
   <button id="uploadBtn" type="button">Upload Photo</button>
@@ -162,6 +162,12 @@
   var captionBorn = 0;
   var RAMP = " .:-=+*#%@";
   var toastTimer = 0;
+  /* cursor interaction: particles are pushed out of a circle around the
+     pointer (dark void + bright dotted rim), swirl slightly, get dragged
+     by the pointer's wake, and spring back home when it moves away */
+  var pointer = { active: false, x: -9999, y: -9999, tx: -9999, ty: -9999,
+                  vx: 0, vy: 0, speed: 0, radius: 110, lastT: 0 };
+  var anyDisplaced = false;
 
   function showToast(msg) {
     toast.textContent = msg;
@@ -315,6 +321,7 @@
           tx: rect.x + (x + 0.5) * cell,
           ty: rect.y + (y + 0.5) * (rect.h / rows),
           x: 0, y: 0, vx: 0, vy: 0,
+          ox: 0, oy: 0, ovx: 0, ovy: 0,   // cursor-displacement offset + velocity
           r: r, g: g, b: b, lum: lum,
           col: paletteColor(r, g, b, lum),
           ch: RAMP[Math.min(RAMP.length - 1, Math.floor(lum / 256 * RAMP.length))],
@@ -336,6 +343,7 @@
     for (i = 0; i < particles.length; i++) {
       p = particles[i];
       p.vx = 0; p.vy = 0;
+      p.ox = 0; p.oy = 0; p.ovx = 0; p.ovy = 0;
       if (!assemble || animStyle === "static" || animStyle === "shimmer" || animStyle === "wave" || animStyle === "typewriter") {
         p.x = p.tx; p.y = p.ty;
       } else if (animStyle === "matrix") {
@@ -431,17 +439,38 @@
     ctx.globalAlpha = 1;
   }
 
-  function drawParticles(t, dt) {
+  function drawParticles(t, dt, realDt) {
     var elapsed = t - startAt;
     var dotR = Math.max(0.7, cell * 0.34);
-    var i, p, alpha, px, py, scale;
+    var i, p, alpha, px, py, scale, hidden;
     if (mode === "ascii") {
       ctx.font = "600 " + Math.max(4, cell * 1.12) + "px ui-monospace, Menlo, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
     }
+    /* --- cursor field setup --- */
+    var pdt = Math.min(0.033, realDt || 0.016);
+    if (pointer.active) {
+      // smoothed pointer position gives the void a fluid, trailing feel
+      var ease = 1 - Math.exp(-22 * pdt);
+      pointer.x += (pointer.tx - pointer.x) * ease;
+      pointer.y += (pointer.ty - pointer.y) * ease;
+      pointer.speed *= Math.exp(-2.6 * pdt);
+      pointer.vx *= Math.exp(-2.6 * pdt);
+      pointer.vy *= Math.exp(-2.6 * pdt);
+    }
+    var baseR = Math.max(52, Math.min(96, Math.min(W, H) * 0.105));
+    var targetR = baseR * (1 + Math.min(0.4, pointer.speed / 2600));
+    var rRate = targetR > pointer.radius ? 9 : 3;   // fast sweep = bigger wake
+    pointer.radius += (targetR - pointer.radius) * (1 - Math.exp(-rRate * pdt));
+    var R = pointer.radius, Ri = R * 1.3, Ri2 = Ri * Ri;
+    var swirlAmt = 0.34 + Math.min(0.4, pointer.speed / 3200);
+    var interact = pointer.active || anyDisplaced;
+    anyDisplaced = false;
+    var springK = 150, springC = 16.5;
+
     for (i = 0; i < particles.length; i++) {
       p = particles[i];
-      alpha = 1; scale = 1; px = p.x; py = p.y;
+      alpha = 1; scale = 1; px = p.x; py = p.y; hidden = false;
 
       if (animStyle === "swarm") {
         if (!paused && elapsed > p.delay) {
@@ -464,7 +493,8 @@
         alpha = 0.82 + 0.18 * Math.sin(t * 2.1 + p.phase);
       } else if (animStyle === "typewriter") {
         var prog = elapsed / 2.6;
-        if (p.order > prog) continue;
+        px = p.tx; py = p.ty;
+        if (p.order > prog) hidden = true;
         var just = prog - p.order;
         alpha = Math.min(1, just * 22);
         scale = just < 0.02 ? 1.7 : 1;
@@ -486,10 +516,62 @@
         }
         px = p.tx; py = p.y;
         alpha = p.y < p.ty - 2 ? 0.95 : 0.85 + 0.15 * Math.sin(t * 2 + p.phase);
-        if (py < -10) continue;
+        if (py < -10) hidden = true;
       } else { // static
         px = p.tx; py = p.ty; alpha = 1;
       }
+
+      /* --- cursor repulsion: spring the offset toward its target --- */
+      var glow = 0;
+      if (interact) {
+        var desOx = 0, desOy = 0;
+        if (pointer.active) {
+          var mdx = px - pointer.x, mdy = py - pointer.y;
+          var md2 = mdx * mdx + mdy * mdy;
+          if (md2 < Ri2) {
+            var md = Math.sqrt(md2);
+            var dirX, dirY;
+            if (md < 0.5) { dirX = Math.cos(p.phase); dirY = Math.sin(p.phase); md = 0.5; }
+            else { dirX = mdx / md; dirY = mdy / md; }
+            var push;
+            if (md < R) {
+              // land on a ring just outside R -> clean circular void,
+              // displaced particles pile up as a dense dotted rim
+              push = R * 1.05 - md;
+            } else {
+              var u = (md - R) / (Ri - R);
+              push = R * 0.05 * (1 - u) * (1 - u);
+            }
+            var fall = Math.max(0, 1 - md / Ri);
+            var swirl = push * swirlAmt * fall;
+            desOx = dirX * push - dirY * swirl;
+            desOy = dirY * push + dirX * swirl;
+            // wake: fast cursor drags nearby particles along its path
+            var wake = fall * fall * 0.045;
+            desOx += Math.max(-34, Math.min(34, pointer.vx * wake));
+            desOy += Math.max(-34, Math.min(34, pointer.vy * wake));
+          }
+        }
+        if (desOx !== 0 || desOy !== 0 ||
+            Math.abs(p.ox) > 0.02 || Math.abs(p.oy) > 0.02 ||
+            Math.abs(p.ovx) > 0.4 || Math.abs(p.ovy) > 0.4) {
+          p.ovx += (springK * (desOx - p.ox) - springC * p.ovx) * pdt;
+          p.ovy += (springK * (desOy - p.oy) - springC * p.ovy) * pdt;
+          p.ox += p.ovx * pdt;
+          p.oy += p.ovy * pdt;
+          anyDisplaced = true;
+        } else if (p.ox !== 0 || p.oy !== 0) {
+          p.ox = 0; p.oy = 0; p.ovx = 0; p.ovy = 0;
+        }
+        if (p.ox !== 0 || p.oy !== 0) {
+          var disp = Math.sqrt(p.ox * p.ox + p.oy * p.oy);
+          glow = Math.min(1, disp / (R * 0.55));
+          px += p.ox; py += p.oy;
+          scale *= 1 + 0.55 * glow;                    // rim particles swell
+          alpha = Math.min(1, alpha * (1 + 0.6 * glow) + 0.18 * glow);
+        }
+      }
+      if (hidden) continue;
 
       var dim = 0.35 + 0.65 * Math.min(1, p.lum / 150);
       ctx.globalAlpha = Math.max(0.06, alpha * dim);
@@ -497,8 +579,8 @@
       if (mode === "drone") {
         var r = dotR * scale * (0.55 + 0.45 * Math.min(1, p.lum / 180));
         ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
-        if (p.lum > 165 && animStyle !== "static") { // soft glow on highlights
-          ctx.globalAlpha *= 0.22;
+        if ((p.lum > 165 && animStyle !== "static") || glow > 0.3) { // soft glow
+          ctx.globalAlpha *= glow > 0.3 ? 0.3 * glow : 0.22;
           ctx.beginPath(); ctx.arc(px, py, r * 2.5, 0, Math.PI * 2); ctx.fill();
         }
       } else {
@@ -537,7 +619,7 @@
     if (!paused) animClock += dt;
     drawBackground(animClock);
     drawFireworks(paused ? 0 : dt);
-    drawParticles(animClock, paused ? 0 : dt);
+    drawParticles(animClock, paused ? 0 : dt, dt);
     drawSkyline();
     drawCaption(animClock);
   }
@@ -604,6 +686,35 @@
       if (/^image\//.test(items[i].type)) { loadImageFile(items[i].getAsFile()); break; }
     }
   });
+
+  /* ---------- cursor / touch interaction ---------- */
+  function pointerMove(e) {
+    if (e.target !== canvas) { pointer.active = false; return; }  // not over panel/UI
+    var now = performance.now();
+    if (pointer.active && pointer.lastT) {
+      var dtm = (now - pointer.lastT) / 1000;
+      if (dtm > 0.004) {
+        var vx = (e.clientX - pointer.tx) / dtm;
+        var vy = (e.clientY - pointer.ty) / dtm;
+        pointer.vx = pointer.vx * 0.55 + vx * 0.45;
+        pointer.vy = pointer.vy * 0.55 + vy * 0.45;
+        pointer.speed = Math.sqrt(pointer.vx * pointer.vx + pointer.vy * pointer.vy);
+      }
+    }
+    if (!pointer.active) { pointer.x = e.clientX; pointer.y = e.clientY; }
+    pointer.tx = e.clientX; pointer.ty = e.clientY;
+    pointer.active = true;
+    pointer.lastT = now;
+  }
+  window.addEventListener("pointermove", pointerMove, { passive: true });
+  canvas.addEventListener("pointerdown", pointerMove);
+  function pointerEnd(e) {
+    if (e.pointerType && e.pointerType !== "mouse") pointer.active = false;
+  }
+  window.addEventListener("pointerup", pointerEnd);
+  window.addEventListener("pointercancel", function () { pointer.active = false; });
+  document.addEventListener("mouseleave", function () { pointer.active = false; });
+  window.addEventListener("blur", function () { pointer.active = false; });
 
   /* ---------- controls ---------- */
   modeBtn.addEventListener("click", function () {
