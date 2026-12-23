@@ -21,45 +21,69 @@
     padding: 7px 14px; font-size: 12.5px; color: #cfcfd6; backdrop-filter: blur(8px);
     white-space: nowrap;
   }
-  #credit { top: 14px; left: 14px; }
-  #hint { top: 14px; left: 50%; transform: translateX(-50%); transition: opacity .6s; max-width: calc(100vw - 190px); overflow: hidden; text-overflow: ellipsis; }
+  #credit { top: 14px; left: 14px; width: 224px; text-align: center; }
+  #hint { top: 14px; right: 14px; transition: opacity .6s; max-width: min(660px, calc(100vw - 290px)); overflow: hidden; text-overflow: ellipsis; }
   #hint b { color: #fff; font-weight: 650; }
   #hint.gone { opacity: 0; pointer-events: none; }
+  /* Controller: compact vertical panel in the top-left corner, under the
+     credit, so the center and bottom stay free for the portrait. */
   #panel {
-    position: fixed; z-index: 6; left: 50%; transform: translateX(-50%);
-    bottom: calc(14px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
-    width: min(980px, calc(100vw - 20px));
+    position: fixed; z-index: 6; top: 58px; left: 14px; width: 224px;
+    max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain;
+    scrollbar-width: thin;
     background: rgba(24,24,29,.92); border: 1px solid rgba(255,255,255,.09);
-    border-radius: 16px; padding: 12px 16px;
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+    border-radius: 16px; padding: 12px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    grid-template-areas:
+      "upload upload"
+      "mode mode"
+      "replay pause"
+      "caption caption"
+      "settext settext"
+      "anim anim"
+      "palette palette"
+      "detail detail"
+      "savepng savevideo"
+      "hide hide";
     backdrop-filter: blur(12px); box-shadow: 0 18px 50px rgba(0,0,0,.55);
     transition: opacity .35s, transform .35s;
   }
-  #panel.hidden { opacity: 0; pointer-events: none; transform: translate(-50%, 16px); }
+  #panel.hidden { opacity: 0; pointer-events: none; transform: translateX(-18px); }
+  #uploadBtn { grid-area: upload; }
+  #modeBtn { grid-area: mode; }
+  #replayBtn { grid-area: replay; }
+  #pauseBtn { grid-area: pause; }
+  #captionInput { grid-area: caption; }
+  #setTextBtn { grid-area: settext; }
+  #animSelect { grid-area: anim; }
+  #paletteSelect { grid-area: palette; }
+  #savePngBtn { grid-area: savepng; }
+  #saveVideoBtn { grid-area: savevideo; }
+  #hideBtn { grid-area: hide; }
   button, select, input[type="text"] {
     font: inherit; font-size: 13.5px; color: #e8e8ec; min-height: 38px;
+    width: 100%; min-width: 0;
     background: #26262d; border: 1px solid rgba(255,255,255,.1); border-radius: 9px;
-    padding: 8px 14px; cursor: pointer; outline: none;
+    padding: 8px 10px; cursor: pointer; outline: none;
   }
   button:hover, select:hover { background: #2f2f38; }
   button:active { transform: translateY(1px); }
   button:focus-visible, select:focus-visible, input:focus-visible { border-color: #818cf8; box-shadow: 0 0 0 2px rgba(129,140,248,.45); }
   #uploadBtn { background: #6366f1; border-color: #6366f1; color: #fff; font-weight: 600; }
   #uploadBtn:hover { background: #7174f5; }
-  input[type="text"] { cursor: text; width: 168px; background: #1d1d23; }
+  input[type="text"] { cursor: text; background: #1d1d23; }
   input[type="text"]::placeholder { color: #8a8a95; }
   select { appearance: none; -webkit-appearance: none; padding-right: 30px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%239a9aa5' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat; background-position: right 11px center; }
-  .detailWrap { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #b9b9c2; padding: 0 4px; min-height: 38px; }
-  input[type="range"] { -webkit-appearance: none; appearance: none; width: 130px; height: 5px; border-radius: 99px;
+  .detailWrap { grid-area: detail; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #b9b9c2; padding: 0 2px; min-height: 38px; min-width: 0; }
+  input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; width: auto; height: 5px; border-radius: 99px;
     background: linear-gradient(90deg, #6366f1 var(--fill,71%), #3a3a44 var(--fill,71%)); outline: none; cursor: pointer; }
   input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 17px; height: 17px; border-radius: 50%;
     background: #818cf8; border: 2px solid #a5b4fc; box-shadow: 0 0 10px rgba(129,140,248,.8); }
   input[type="range"]::-moz-range-thumb { width: 15px; height: 15px; border-radius: 50%; background: #818cf8; border: 2px solid #a5b4fc; }
   #showBtn {
-    position: fixed; z-index: 6; right: 14px;
-    bottom: calc(14px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    position: fixed; z-index: 6; left: 14px; top: 58px; width: auto;
     background: rgba(24,24,29,.75); backdrop-filter: blur(8px);
     display: none;
   }
@@ -75,15 +99,28 @@
     padding: 9px 16px; font-size: 13px; opacity: 0; pointer-events: none; transition: .3s; white-space: nowrap;
   }
   #toast.on { opacity: 1; transform: translate(-50%,0); }
-  @media (max-width: 640px) {
-    #credit { font-size: 11px; padding: 6px 10px; top: 10px; left: 10px; }
+  @media (max-width: 760px) {
+    #credit { font-size: 11px; padding: 6px 10px; top: 10px; left: 10px; width: auto; }
     #hint { display: none; }
-    #panel { padding: 9px; gap: 6px; border-radius: 14px; }
-    button, select, input[type="text"] { font-size: 12.5px; padding: 7px 8px; min-height: 36px; }
-    #panel > button, #panel > select { flex: 1 1 29%; }
-    #panel > input[type="text"] { flex: 1 1 58%; width: auto; }
-    .detailWrap { flex: 1 1 58%; justify-content: center; min-height: 36px; }
-    input[type="range"] { width: 96px; }
+    /* Phones: the controller becomes a compact top bar (5 short rows)
+       and the portrait is laid out below it, never underneath it. */
+    #panel {
+      top: 48px; left: 10px; right: 10px; width: auto;
+      max-height: calc(100dvh - 62px);
+      padding: 9px; gap: 6px; border-radius: 14px;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-areas:
+        "upload mode replay"
+        "pause anim anim"
+        "palette caption caption"
+        "settext detail detail"
+        "savepng savevideo hide";
+    }
+    button, select, input[type="text"] { font-size: 12px; padding: 7px 6px; min-height: 36px; }
+    select { padding-right: 20px; background-position: right 7px center; }
+    .detailWrap { min-height: 36px; gap: 7px; font-size: 12px; }
+    #showBtn { top: 48px; left: 10px; }
+    #toast { max-width: calc(100vw - 24px); white-space: normal; text-align: center; }
   }
 </style>
 </head>
@@ -141,7 +178,7 @@
       panel = $("panel"), hint = $("hint"), fileInput = $("fileInput"),
       dropVeil = $("dropVeil"), toast = $("toast");
 
-  var W = 0, H = 0, DPR = 1;
+  var W = 0, H = 0, DPR = 1, bottomPad = 0;
   var mode = "drone";              // drone | ascii
   var animStyle = "swarm";
   var palette = "original";
@@ -163,11 +200,11 @@
   var RAMP = " .:-=+*#%@";
   var toastTimer = 0;
   /* cursor interaction: particles are pushed out of a SMALL circle around
-     the pointer (dark void about 1/5 of the portrait width, spiky dotted
-     rim of compressed particles), swirl slightly, get dragged a little by
-     the pointer's wake, and spring back home when it moves away */
+     the pointer (dark void ~17% of portrait width, spiky dotted rim of
+     compressed particles, influence ending at 1.3x the void radius),
+     swirl slightly, and spring back home when it moves away */
   var pointer = { active: false, x: -9999, y: -9999, tx: -9999, ty: -9999,
-                  vx: 0, vy: 0, speed: 0, radius: 46, lastT: 0 };
+                  vx: 0, vy: 0, speed: 0, radius: 34, lastT: 0 };
   var anyDisplaced = false;
 
   function showToast(msg) {
@@ -227,21 +264,35 @@
 
   /* ---------- layout ---------- */
   function columnWidth() {
-    // tall central column on desktop, full width on phones
-    return Math.min(W, Math.max(W * 0.52, H * 0.92));
+    // The night-sky stage is full-bleed now: no narrow central column
+    // with empty black bands on either side.
+    return W;
   }
-  function panelTop() {
-    if (panel.classList.contains("hidden")) return H - 18;
-    return panel.getBoundingClientRect().top;
+  /* Horizontal space the top-left controller occupies on desktop, so the
+     portrait is centered in the remaining space and never slides under
+     the panel. Zero on phones (panel is a top bar) and when UI is hidden,
+     which lets the portrait grow to the full stage for recording. */
+  function panelReserve() {
+    if (W <= 760 || panel.classList.contains("hidden")) return 0;
+    return Math.ceil(panel.getBoundingClientRect().right) + 18;
+  }
+  function stageTop() {
+    if (W > 760) return hint.classList.contains("gone") ? 18 : 54;
+    if (panel.classList.contains("hidden")) return 14;
+    return Math.ceil(panel.getBoundingClientRect().bottom) + 12;
   }
   function computeRect() {
-    var top = 54;
-    var captionH = caption ? 58 : 16;
-    var availH = Math.max(180, panelTop() - top - captionH - 8);
-    var availW = Math.min(columnWidth() * 0.94, W * 0.96);
+    var reserve = panelReserve();
+    var top = stageTop();
+    var captionH = caption ? 64 : 20;
+    // Portrait uses most of the viewport height: only the caption strip
+    // (and any bottom safe-area padding) is reserved below it.
+    var availH = Math.max(160, H - top - captionH - bottomPad - 6);
+    var availW = Math.max(160, W - reserve - 32);
     var w = availW, h = w / sourceAspect;
     if (h > availH) { h = availH; w = h * sourceAspect; }
-    rect = { x: (W - w) / 2, y: top + (availH - h) / 2, w: w, h: h };
+    var cx = reserve + (W - reserve) / 2;
+    rect = { x: cx - w / 2, y: top + (availH - h) / 2, w: w, h: h };
   }
 
   function seedSky() {
@@ -256,7 +307,9 @@
     var bx = x0 - 10;
     while (bx < x0 + cw + 10) {
       var bw = 26 + Math.random() * 58;
-      var bh = 34 + Math.random() * 96;
+      // Keep the skyline low so it frames the caption strip instead of
+      // covering the bottom of the enlarged portrait.
+      var bh = 24 + Math.random() * 46;
       var wins = [];
       var cols = Math.max(1, Math.floor(bw / 11)), rows = Math.max(1, Math.floor(bh / 15));
       for (var a = 0; a < cols; a++) for (var b = 0; b < rows; b++)
@@ -353,7 +406,7 @@
       } else { // fluid swarm: scattered cloud around the portrait
         var ang = Math.random() * Math.PI * 2;
         var rad = (0.25 + Math.random() * 0.85) * Math.max(rect.w, rect.h) * 0.62;
-        p.x = W / 2 + Math.cos(ang) * rad * 0.9;
+        p.x = rect.x + rect.w / 2 + Math.cos(ang) * rad * 0.9;
         p.y = rect.y + rect.h / 2 + Math.sin(ang) * rad * 0.72;
       }
     }
@@ -405,10 +458,10 @@
   }
 
   function spawnFirework() {
-    var cw = columnWidth(), x0 = (W - cw) / 2;
+    var left = panelReserve(), span = Math.max(120, W - left);
     var hues = [[248, 113, 113], [251, 191, 36], [129, 140, 248], [232, 121, 249], [45, 212, 191]];
     var col = hues[Math.floor(Math.random() * hues.length)];
-    var fx = x0 + cw * (0.12 + Math.random() * 0.76);
+    var fx = left + span * (0.08 + Math.random() * 0.84);
     var fy = H * (0.08 + Math.random() * 0.3);
     var n = 46 + Math.floor(Math.random() * 30);
     for (var i = 0; i < n; i++) {
@@ -459,17 +512,22 @@
       pointer.vx *= Math.exp(-2.6 * pdt);
       pointer.vy *= Math.exp(-2.6 * pdt);
     }
-    /* Void radius ~1/10 of portrait width (diameter ~1/5), clamped to
-       36-54px so it stays small on every screen. Fast movement adds at
-       most 6% — the void must never balloon and erase the face. */
-    var baseR = rect.w ? Math.max(36, Math.min(54, rect.w * 0.10)) : 46;
-    var targetR = baseR * (1 + Math.min(0.06, pointer.speed / 9000));
-    pointer.radius += (targetR - pointer.radius) * (1 - Math.exp(-12 * pdt));
-    var R = pointer.radius, Ri = R * 2.05, Ri2 = Ri * Ri;
-    var swirlAmt = 0.10 + Math.min(0.08, pointer.speed / 9000);
+    /* Small void, reference-sized. All coordinates here are CSS pixels:
+       the canvas context is pre-scaled by devicePixelRatio in resize(),
+       so this radius is already the on-screen size — no DPR factor.
+       R = 8.5% of portrait width, clamped to 24-40 CSS px, so the dark
+       void diameter is ~70-80px on desktop (~17% of portrait width).
+       NO velocity boost: fast movement never enlarges the void.
+       Influence ends at 1.3R, so the whole affected circle (void +
+       dotted rim) stays under ~1/4 of the portrait width and face
+       features outside it do not move at all. */
+    var R = rect.w ? Math.max(24, Math.min(40, rect.w * 0.085)) : 34;
+    pointer.radius = R;
+    var Ri = R * 1.3, Ri2 = Ri * Ri;
+    var swirlAmt = 0.07;
     var interact = pointer.active || anyDisplaced;
     anyDisplaced = false;
-    var springK = 140, springC = 15.5;
+    var springK = 140, springC = 19;
 
     for (i = 0; i < particles.length; i++) {
       p = particles[i];
@@ -546,23 +604,19 @@
               var q = md / R;
               var hsh = Math.sin(p.phase * 78.233) * 43758.5453;
               hsh = hsh - Math.floor(hsh);
-              var landR = R * (1.02 + 0.34 * Math.pow(q, 1.35)) + (hsh - 0.5) * cell * 1.7;
+              var landR = R * (1.02 + 0.20 * Math.pow(q, 1.35)) + (hsh - 0.5) * cell * 1.2;
               push = landR - md;
             } else {
-              /* Outside the void the push decays steeply, so nearby
-                 features bend around the void and the rest of the
-                 portrait stays intact. Continuous with the band edge. */
+              /* Outside the void the push decays to zero by 1.3R, so
+                 only the immediate rim bends and everything beyond
+                 1.3R stays exactly in place. Continuous with the
+                 band edge (0.22R at md = R). */
               var u = (md - R) / (Ri - R);
-              push = R * 0.36 * Math.pow(1 - u, 2.2);
+              push = R * 0.22 * Math.pow(1 - u, 1.7);
             }
-            var fall = Math.max(0, 1 - md / Ri);
-            var swirl = push * swirlAmt * fall;
+            var swirl = push * swirlAmt;
             desOx = dirX * push - dirY * swirl;
             desOy = dirY * push + dirX * swirl;
-            // wake: fast cursor drags nearby particles a little along its path
-            var wake = fall * fall * 0.018;
-            desOx += Math.max(-14, Math.min(14, pointer.vx * wake));
-            desOy += Math.max(-14, Math.min(14, pointer.vy * wake));
           }
         }
         if (desOx !== 0 || desOy !== 0 ||
@@ -610,8 +664,8 @@
     if (!caption) return;
     var fade = Math.min(1, Math.max(0, (t - captionBorn) / 0.9));
     if (fade <= 0) return;
-    var y = Math.min(panelTop() - 30, rect.y + rect.h + 40);
-    var size = Math.max(17, Math.min(34, columnWidth() * 0.042));
+    var y = Math.min(H - bottomPad - 26, rect.y + rect.h + 38);
+    var size = Math.max(18, Math.min(40, rect.w * 0.055));
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.font = "700 " + size + "px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -620,9 +674,9 @@
     ctx.shadowColor = "rgba(190,205,255,.95)";
     ctx.shadowBlur = 18 + 6 * Math.sin(t * 2);
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(caption, W / 2, y);
+    ctx.fillText(caption, rect.x + rect.w / 2, y);
     ctx.shadowBlur = 6;
-    ctx.fillText(caption, W / 2, y);
+    ctx.fillText(caption, rect.x + rect.w / 2, y);
     ctx.restore();
   }
 
@@ -644,6 +698,14 @@
   function resize(rebuild) {
     DPR = Math.min(2, window.devicePixelRatio || 1);
     W = window.innerWidth; H = window.innerHeight;
+    // Bottom safe-area / host tab-bar padding, so the caption strip
+    // stays clear of the phone's bottom bar now that no panel sits there.
+    var probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;" +
+      "padding-bottom:max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))";
+    document.body.appendChild(probe);
+    bottomPad = parseFloat(getComputedStyle(probe).paddingBottom) || 0;
+    probe.remove();
     canvas.width = Math.round(W * DPR);
     canvas.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -851,16 +913,17 @@
   buildParticles(true);
   requestAnimationFrame(frame);
   setTimeout(function () {
-    if (rect.y + rect.h + 58 > panelTop()) buildParticles(true);
+    if (rect.y + rect.h + (caption ? 64 : 20) + bottomPad > H + 2) buildParticles(true);
   }, 90);
-  // Panel height can settle after first layout (wrap/font); keep the
-  // portrait + caption reserved above it, especially on phones.
+  // Panel height can settle after first layout (wrap/font); on phones the
+  // portrait starts below the top bar, so keep it clear of the panel.
   var lastPanelH = panel.offsetHeight;
   if (typeof ResizeObserver !== "undefined") {
     var roTimer = 0;
     new ResizeObserver(function () {
       var h = panel.offsetHeight;
       if (Math.abs(h - lastPanelH) < 4) return;
+      if (W > 760) { lastPanelH = h; return; } // desktop reserves width, not height
       lastPanelH = h;
       clearTimeout(roTimer);
       roTimer = setTimeout(function () {
