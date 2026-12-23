@@ -200,9 +200,10 @@
   var RAMP = " .:-=+*#%@";
   var toastTimer = 0;
   /* cursor interaction: particles are pushed out of a SMALL circle around
-     the pointer (dark void ~17% of portrait width, spiky dotted rim of
-     compressed particles, influence ending at 1.3x the void radius),
-     swirl slightly, and spring back home when it moves away */
+     the pointer (dark void ~14% of portrait width, spiky dotted rim of
+     compressed particles, influence ending at 1.25x the void radius, so
+     void + rim together stay ~18-20% of portrait width at any viewport
+     size), swirl slightly, and spring back home when it moves away */
   var pointer = { active: false, x: -9999, y: -9999, tx: -9999, ty: -9999,
                   vx: 0, vy: 0, speed: 0, radius: 34, lastT: 0 };
   var anyDisplaced = false;
@@ -515,15 +516,17 @@
     /* Small void, reference-sized. All coordinates here are CSS pixels:
        the canvas context is pre-scaled by devicePixelRatio in resize(),
        so this radius is already the on-screen size — no DPR factor.
-       R = 8.5% of portrait width, clamped to 24-40 CSS px, so the dark
-       void diameter is ~70-80px on desktop (~17% of portrait width).
+       R = 7% of portrait width, clamped to 16-32 CSS px, so the dark
+       void diameter is ~14% of portrait width even in a short viewport
+       where the portrait is only ~230px wide (R ~16px, void ~32px),
+       and ~56-64px on a large desktop portrait.
        NO velocity boost: fast movement never enlarges the void.
-       Influence ends at 1.3R, so the whole affected circle (void +
-       dotted rim) stays under ~1/4 of the portrait width and face
-       features outside it do not move at all. */
-    var R = rect.w ? Math.max(24, Math.min(40, rect.w * 0.085)) : 34;
+       Influence ends at 1.25R, so the whole affected circle (void +
+       dotted rim, landing up to ~1.22R) stays ~18-20% of the portrait
+       width and face features outside it do not move at all. */
+    var R = rect.w ? Math.max(16, Math.min(32, rect.w * 0.07)) : 24;
     pointer.radius = R;
-    var Ri = R * 1.3, Ri2 = Ri * Ri;
+    var Ri = R * 1.25, Ri2 = Ri * Ri;
     var swirlAmt = 0.07;
     var interact = pointer.active || anyDisplaced;
     anyDisplaced = false;
@@ -607,9 +610,9 @@
               var landR = R * (1.02 + 0.20 * Math.pow(q, 1.35)) + (hsh - 0.5) * cell * 1.2;
               push = landR - md;
             } else {
-              /* Outside the void the push decays to zero by 1.3R, so
+              /* Outside the void the push decays to zero by 1.25R, so
                  only the immediate rim bends and everything beyond
-                 1.3R stays exactly in place. Continuous with the
+                 1.25R stays exactly in place. Continuous with the
                  band edge (0.22R at md = R). */
               var u = (md - R) / (Ri - R);
               push = R * 0.22 * Math.pow(1 - u, 1.7);
