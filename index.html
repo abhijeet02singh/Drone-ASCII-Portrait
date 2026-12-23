@@ -44,6 +44,8 @@
       "palette palette"
       "detail detail"
       "savepng savevideo"
+      "share share"
+      "sharebox sharebox"
       "hide hide";
     backdrop-filter: blur(12px); box-shadow: 0 18px 50px rgba(0,0,0,.55);
     transition: opacity .35s, transform .35s;
@@ -59,7 +61,62 @@
   #paletteSelect { grid-area: palette; }
   #savePngBtn { grid-area: savepng; }
   #saveVideoBtn { grid-area: savevideo; }
+  #shareBtn { grid-area: share; }
+  #shareBox { grid-area: sharebox; }
   #hideBtn { grid-area: hide; }
+  #shareBtn {
+    background: linear-gradient(135deg, #6366f1, #c026d3);
+    border-color: rgba(255,255,255,.22); color: #fff; font-weight: 700;
+    box-shadow: 0 6px 20px rgba(147,51,234,.35);
+  }
+  #shareBtn:hover { background: linear-gradient(135deg, #7174f5, #d946ef); }
+  #shareBtn:disabled { opacity: .65; cursor: wait; transform: none; }
+  #shareBox {
+    display: none; background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px;
+  }
+  #shareBox.on { display: block; }
+  #shareBox .shareHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  #shareBox .shareTitle { font-size: 13px; font-weight: 650; color: #fff; }
+  #shareCloseBtn { width: auto; min-height: 26px; padding: 2px 9px; font-size: 12px; border-radius: 7px; }
+  #shareBox .shareRow { display: flex; gap: 6px; }
+  #shareLinkInput { flex: 1; font-size: 12px; }
+  #copyLinkBtn { width: auto; flex: 0 0 auto; background: #6366f1; border-color: #6366f1; color: #fff; font-weight: 600; }
+  #shareStatus { font-size: 12px; color: #c7d2fe; margin-top: 7px; line-height: 1.45; }
+  #shareStatus:empty { display: none; }
+  #shareBox .shareNote { font-size: 11.5px; color: #9a9aa5; margin-top: 6px; line-height: 1.45; }
+  /* View mode (?s=<id>): only the shared result — portrait, caption,
+     credit, and Replay / Pause at the bottom. No control panel. */
+  body.view-mode #panel, body.view-mode #hint, body.view-mode #showBtn { display: none !important; }
+  #viewBar {
+    position: fixed; z-index: 6; left: 50%; transform: translateX(-50%);
+    bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    display: none; gap: 10px;
+  }
+  body.view-mode #viewBar { display: flex; }
+  #viewBar button {
+    width: auto; min-width: 118px; min-height: 44px; padding: 10px 22px;
+    border-radius: 999px; font-weight: 600; font-size: 14px;
+    background: rgba(24,24,29,.88); backdrop-filter: blur(10px);
+    box-shadow: 0 12px 34px rgba(0,0,0,.5);
+  }
+  #viewMsg {
+    position: fixed; inset: 0; z-index: 10; display: none; place-items: center;
+    background: rgba(3,5,16,.72); padding: 20px;
+  }
+  #viewMsg.on { display: grid; }
+  #viewMsg .card {
+    max-width: 380px; width: 100%; text-align: center;
+    background: rgba(24,24,29,.96); border: 1px solid rgba(255,255,255,.12);
+    border-radius: 16px; padding: 26px 22px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+  }
+  #viewMsg h1 { font-size: 19px; margin: 0 0 8px; color: #fff; }
+  #viewMsg p { font-size: 14px; line-height: 1.55; color: #b9b9c2; margin: 0 0 18px; }
+  #viewMsg a.createOwn {
+    display: inline-block; text-decoration: none; font-weight: 650; font-size: 14px;
+    color: #fff; background: linear-gradient(135deg, #6366f1, #c026d3);
+    border-radius: 10px; padding: 11px 20px;
+  }
   button, select, input[type="text"] {
     font: inherit; font-size: 13.5px; color: #e8e8ec; min-height: 38px;
     width: 100%; min-width: 0;
@@ -114,7 +171,9 @@
         "pause anim anim"
         "palette caption caption"
         "settext detail detail"
-        "savepng savevideo hide";
+        "savepng savevideo share"
+        "sharebox sharebox sharebox"
+        "hide hide hide";
     }
     button, select, input[type="text"] { font-size: 12px; padding: 7px 6px; min-height: 36px; }
     select { padding-right: 20px; background-position: right 7px center; }
@@ -157,9 +216,33 @@
   </label>
   <button id="savePngBtn" type="button">Save PNG</button>
   <button id="saveVideoBtn" type="button" title="Replay and record the swarm animation as a video">Save Video</button>
+  <button id="shareBtn" type="button" title="Create a link to this portrait">Share</button>
+  <div id="shareBox" aria-live="polite">
+    <div class="shareHead">
+      <span class="shareTitle">Your share link</span>
+      <button id="shareCloseBtn" type="button" aria-label="Close share box">Close</button>
+    </div>
+    <div class="shareRow">
+      <input id="shareLinkInput" type="text" readonly aria-label="Share link" placeholder="Your link will appear here" />
+      <button id="copyLinkBtn" type="button">Copy</button>
+    </div>
+    <div id="shareStatus"></div>
+    <div class="shareNote">Anyone with the link sees only your result.</div>
+  </div>
   <button id="hideBtn" type="button" title="Hide controls (H)">Hide UI</button>
 </div>
 <button id="showBtn" type="button">Show controls</button>
+<div id="viewBar" role="toolbar" aria-label="Shared portrait controls">
+  <button id="viewReplayBtn" type="button">Replay</button>
+  <button id="viewPauseBtn" type="button">Pause</button>
+</div>
+<div id="viewMsg" role="alertdialog" aria-labelledby="viewMsgTitle">
+  <div class="card">
+    <h1 id="viewMsgTitle">Loading shared portrait…</h1>
+    <p id="viewMsgText">Please wait a moment.</p>
+    <a class="createOwn" id="createOwnLink" href="/" hidden>Create your own portrait</a>
+  </div>
+</div>
 <div id="dropVeil">Drop photo to create your portrait</div>
 <div id="toast" role="status"></div>
 <input id="fileInput" type="file" accept="image/*" hidden />
@@ -176,7 +259,19 @@
       detailRange = $("detailRange"), savePngBtn = $("savePngBtn"),
       saveVideoBtn = $("saveVideoBtn"), hideBtn = $("hideBtn"), showBtn = $("showBtn"),
       panel = $("panel"), hint = $("hint"), fileInput = $("fileInput"),
-      dropVeil = $("dropVeil"), toast = $("toast");
+      dropVeil = $("dropVeil"), toast = $("toast"),
+      shareBtn = $("shareBtn"), shareBox = $("shareBox"),
+      shareLinkInput = $("shareLinkInput"), copyLinkBtn = $("copyLinkBtn"),
+      shareCloseBtn = $("shareCloseBtn"), shareStatus = $("shareStatus"),
+      viewReplayBtn = $("viewReplayBtn"), viewPauseBtn = $("viewPauseBtn"),
+      viewMsg = $("viewMsg"), viewMsgTitle = $("viewMsgTitle"),
+      viewMsgText = $("viewMsgText"), createOwnLink = $("createOwnLink");
+
+  /* Share view mode: /?s=<id> shows only the shared result. */
+  var shareId = null;
+  try { shareId = new URLSearchParams(window.location.search).get("s"); } catch (e) { shareId = null; }
+  var viewMode = !!shareId;
+  if (viewMode) document.body.classList.add("view-mode");
 
   var W = 0, H = 0, DPR = 1, bottomPad = 0;
   var mode = "drone";              // drone | ascii
@@ -275,10 +370,11 @@
      the panel. Zero on phones (panel is a top bar) and when UI is hidden,
      which lets the portrait grow to the full stage for recording. */
   function panelReserve() {
-    if (W <= 760 || panel.classList.contains("hidden")) return 0;
+    if (viewMode || W <= 760 || panel.classList.contains("hidden")) return 0;
     return Math.ceil(panel.getBoundingClientRect().right) + 18;
   }
   function stageTop() {
+    if (viewMode) return 54;
     if (W > 760) return hint.classList.contains("gone") ? 18 : 54;
     if (panel.classList.contains("hidden")) return 14;
     return Math.ceil(panel.getBoundingClientRect().bottom) + 12;
@@ -289,7 +385,8 @@
     var captionH = caption ? 64 : 20;
     // Portrait uses most of the viewport height: only the caption strip
     // (and any bottom safe-area padding) is reserved below it.
-    var availH = Math.max(160, H - top - captionH - bottomPad - 6);
+    // In view mode also reserve the Replay/Pause bar at the bottom.
+    var availH = Math.max(160, H - top - captionH - bottomPad - (viewMode ? 78 : 6));
     var availW = Math.max(160, W - reserve - 32);
     var w = availW, h = w / sourceAspect;
     if (h > availH) { h = availH; w = h * sourceAspect; }
@@ -723,6 +820,7 @@
 
   /* ---------- image loading ---------- */
   function loadImageFile(file) {
+    if (viewMode) return;
     if (!file || !/^image\//.test(file.type)) { showToast("Please choose an image file"); return; }
     var url = URL.createObjectURL(file);
     var img = new Image();
@@ -738,6 +836,9 @@
       sourceAspect = c.width / c.height;
       isDemo = false;
       hint.classList.add("gone");
+      shareBox.classList.remove("on");
+      shareLinkInput.value = "";
+      shareStatus.textContent = "";
       if (paused) togglePause(false);
       buildParticles(true);
       showToast("Portrait created — try Drone / ASCII modes");
@@ -752,7 +853,7 @@
     fileInput.value = "";
   });
   ["dragenter", "dragover"].forEach(function (ev) {
-    window.addEventListener(ev, function (e) { e.preventDefault(); dropVeil.classList.add("on"); });
+    window.addEventListener(ev, function (e) { e.preventDefault(); if (!viewMode) dropVeil.classList.add("on"); });
   });
   ["dragleave", "drop"].forEach(function (ev) {
     window.addEventListener(ev, function (e) { e.preventDefault(); dropVeil.classList.remove("on"); });
@@ -811,12 +912,15 @@
     scatter(true);
   }
   replayBtn.addEventListener("click", replay);
+  viewReplayBtn.addEventListener("click", replay);
 
   function togglePause(force) {
     paused = typeof force === "boolean" ? force : !paused;
     pauseBtn.textContent = paused ? "Resume" : "Pause";
+    viewPauseBtn.textContent = paused ? "Resume" : "Pause";
   }
   pauseBtn.addEventListener("click", function () { togglePause(); });
+  viewPauseBtn.addEventListener("click", function () { togglePause(); });
 
   function setCaption() {
     caption = captionInput.value.trim().toUpperCase().slice(0, 24);
@@ -896,6 +1000,7 @@
   });
 
   function setUiHidden(hidden) {
+    if (viewMode) return;
     panel.classList.toggle("hidden", hidden);
     showBtn.classList.toggle("visible", hidden);
     if (hidden) hint.classList.add("gone");
@@ -910,15 +1015,179 @@
     }
   });
 
+  /* ---------- share: create a link (POST /api/share) ---------- */
+  function downscaledJpegDataUrl() {
+    var maxW = 720;
+    var scale = Math.min(1, maxW / sourceCanvas.width);
+    var c = document.createElement("canvas");
+    c.width = Math.max(2, Math.round(sourceCanvas.width * scale));
+    c.height = Math.max(2, Math.round(sourceCanvas.height * scale));
+    var g = c.getContext("2d");
+    g.fillStyle = "#000";           // JPEG has no transparency
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(sourceCanvas, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.8);
+  }
+
+  var sharing = false;
+  shareBtn.addEventListener("click", function () {
+    if (sharing) return;
+    if (isDemo || !sourceCanvas) {
+      showToast("Upload your photo first, then tap Share to create your link");
+      return;
+    }
+    sharing = true;
+    shareBtn.disabled = true;
+    shareBtn.textContent = "Creating link...";
+    shareStatus.textContent = "";
+    var payload;
+    try {
+      payload = {
+        image: downscaledJpegDataUrl(),
+        caption: caption,
+        mode: mode,
+        style: animStyle,
+        palette: palette,
+        detail: detail
+      };
+    } catch (e) {
+      sharing = false;
+      shareBtn.disabled = false;
+      shareBtn.textContent = "Share";
+      showToast("Could not prepare your photo for sharing");
+      return;
+    }
+    fetch("/api/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      if (!res.ok) throw new Error("share request failed: " + res.status);
+      return res.json();
+    }).then(function (data) {
+      var url = data && data.url ? String(data.url)
+        : (data && data.id ? "/?s=" + encodeURIComponent(data.id) : "");
+      if (!url) throw new Error("share response had no link");
+      shareLinkInput.value = url;
+      shareBox.classList.add("on");
+      shareStatus.textContent = "Your link is ready — copy it and send it to anyone.";
+      if (shareBox.scrollIntoView) shareBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      // Mobile share sheet when available; the link stays in the box either way.
+      if (navigator.share) {
+        navigator.share({ title: "Drone ASCII Portrait", text: "See my drone portrait", url: url })
+          .catch(function () { /* user cancelled or sheet unavailable */ });
+      }
+    }).catch(function () {
+      shareBox.classList.add("on");
+      shareStatus.textContent = "Could not create your link. Check your connection and tap Share again.";
+      showToast("Could not create share link — please try again");
+    }).then(function () {
+      sharing = false;
+      shareBtn.disabled = false;
+      shareBtn.textContent = "Share";
+    });
+  });
+
+  copyLinkBtn.addEventListener("click", function () {
+    var url = shareLinkInput.value;
+    if (!url) { showToast("Create your link first"); return; }
+    function done() {
+      copyLinkBtn.textContent = "Copied!";
+      shareStatus.textContent = "Link copied — paste it anywhere to send your portrait.";
+      setTimeout(function () { copyLinkBtn.textContent = "Copy"; }, 1800);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(done, function () { fallbackCopy(); });
+    } else fallbackCopy();
+    function fallbackCopy() {
+      shareLinkInput.focus();
+      shareLinkInput.select();
+      try { document.execCommand("copy"); done(); }
+      catch (e) { showToast("Copy the link from the box above"); }
+    }
+  });
+  shareCloseBtn.addEventListener("click", function () { shareBox.classList.remove("on"); });
+  shareLinkInput.addEventListener("click", function () { shareLinkInput.select(); });
+
+  /* ---------- share: view a shared result (GET /api/share?id=...) ---------- */
+  function showViewMessage(title, text, canCreate) {
+    viewMsgTitle.textContent = title;
+    viewMsgText.textContent = text;
+    createOwnLink.hidden = !canCreate;
+    viewMsg.classList.add("on");
+  }
+  function applySharedSettings(data) {
+    if (data.mode === "drone" || data.mode === "ascii") mode = data.mode;
+    var styles = ["swarm", "typewriter", "shimmer", "wave", "matrix", "static"];
+    if (styles.indexOf(data.style) > -1) animStyle = data.style;
+    var palettes = ["original", "neon", "terminal", "amber", "mono"];
+    if (palettes.indexOf(data.palette) > -1) palette = data.palette;
+    var d = parseInt(data.detail, 10);
+    if (!isNaN(d)) detail = Math.max(60, Math.min(220, d));
+    caption = typeof data.caption === "string" ? data.caption.trim().toUpperCase().slice(0, 24) : "";
+    // Keep the (hidden) controls in sync with what is on screen.
+    modeBtn.textContent = mode === "drone" ? "Mode: Drone" : "Mode: ASCII";
+    animSelect.value = animStyle;
+    paletteSelect.value = palette;
+    detailRange.value = detail;
+    syncRangeFill();
+    captionInput.value = caption;
+  }
+  function loadSharedPortrait() {
+    showViewMessage("Loading shared portrait…", "Please wait a moment.", false);
+    fetch("/api/share?id=" + encodeURIComponent(shareId))
+      .then(function (res) {
+        if (!res.ok) throw new Error("share lookup failed: " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || !data.image) throw new Error("share response had no image");
+        var img = new Image();
+        if (!/^data:/.test(data.image)) img.crossOrigin = "anonymous";
+        img.onload = function () {
+          var maxSide = 1100;
+          var scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+          var c = document.createElement("canvas");
+          c.width = Math.max(2, Math.round(img.naturalWidth * scale));
+          c.height = Math.max(2, Math.round(img.naturalHeight * scale));
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          sourceCanvas = c;
+          sourceAspect = c.width / c.height;
+          isDemo = false;
+          hint.classList.add("gone");
+          applySharedSettings(data);
+          viewMsg.classList.remove("on");
+          if (paused) togglePause(false);
+          buildParticles(true);   // swarm assembly, same as the creator saw
+        };
+        img.onerror = function () {
+          showViewMessage("This portrait could not be loaded",
+            "The shared image is unavailable right now. You can create your own drone portrait instead.", true);
+        };
+        img.src = data.image;
+      })
+      .catch(function () {
+        showViewMessage("This share link was not found",
+          "The link may be incomplete or the portrait may have been removed. Create your own drone portrait instead.", true);
+      });
+  }
+
   /* ---------- boot ---------- */
-  sourceCanvas = makeDemoCanvas();
-  sourceAspect = sourceCanvas.width / sourceCanvas.height;
-  resize(false);
-  buildParticles(true);
-  requestAnimationFrame(frame);
-  setTimeout(function () {
-    if (rect.y + rect.h + (caption ? 64 : 20) + bottomPad > H + 2) buildParticles(true);
-  }, 90);
+  if (viewMode) {
+    // Shared link: no demo, no panel — fetch the result and play it.
+    resize(false);
+    requestAnimationFrame(frame);
+    loadSharedPortrait();
+  } else {
+    sourceCanvas = makeDemoCanvas();
+    sourceAspect = sourceCanvas.width / sourceCanvas.height;
+    resize(false);
+    buildParticles(true);
+    requestAnimationFrame(frame);
+    setTimeout(function () {
+      if (rect.y + rect.h + (caption ? 64 : 20) + bottomPad > H + 2) buildParticles(true);
+    }, 90);
+  }
   // Panel height can settle after first layout (wrap/font); on phones the
   // portrait starts below the top bar, so keep it clear of the panel.
   var lastPanelH = panel.offsetHeight;
