@@ -92,6 +92,7 @@
       "settext settext"
       "exportL exportL"
       "savepng savevideo"
+      "source source"
       "share share"
       "sharebox sharebox"
       "hide hide";
@@ -162,6 +163,7 @@
     linear-gradient(180deg, #060a07, #020403); }
   #savePngBtn { grid-area: savepng; }
   #saveVideoBtn { grid-area: savevideo; }
+  #sourceCodeBtn { grid-area: source; }
   #shareBtn { grid-area: share; }
   #shareBox { grid-area: sharebox; }
   #hideBtn { grid-area: hide; }
@@ -350,7 +352,8 @@
         "bg bg bg"
         "settext detail detail"
         "scatter scatter scatter"
-        "savepng savevideo share"
+        "savepng savevideo source"
+        "share share share"
         "sharebox sharebox sharebox"
         "hide hide hide";
     }
@@ -444,6 +447,7 @@
   <div class="secLabel sec-export">Export</div>
   <button id="savePngBtn" type="button"><svg class="btnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M4 19h16"/></svg><span class="btnLabel">Save PNG</span></button>
   <button id="saveVideoBtn" type="button" title="Replay and record the swarm animation as a video"><svg class="btnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M8 5v14M16 5v14"/></svg><span class="btnLabel">Save Video</span></button>
+  <button id="sourceCodeBtn" type="button" title="Download this portrait as a single HTML file you can run anywhere"><svg class="btnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6"/><path d="m16 6 6 6-6 6"/></svg><span class="btnLabel">Source Code</span></button>
   <button id="shareBtn" type="button" title="Create a link to this portrait"><svg class="btnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="2.6"/><circle cx="17.5" cy="5.5" r="2.6"/><circle cx="17.5" cy="18.5" r="2.6"/><path d="m8.3 10.7 6.9-4M8.3 13.3l6.9 4"/></svg><span class="btnLabel">Share</span></button>
   <div id="shareBox" aria-live="polite">
     <div class="shareHead">
@@ -487,7 +491,8 @@
       animSelect = $("animSelect"), paletteSelect = $("paletteSelect"),
       detailRange = $("detailRange"), scatterRange = $("scatterRange"),
       scatterVal = $("scatterVal"), detailVal = $("detailVal"), savePngBtn = $("savePngBtn"),
-      saveVideoBtn = $("saveVideoBtn"), hideBtn = $("hideBtn"), showBtn = $("showBtn"),
+      saveVideoBtn = $("saveVideoBtn"), sourceCodeBtn = $("sourceCodeBtn"),
+      hideBtn = $("hideBtn"), showBtn = $("showBtn"),
       panel = $("panel"), hint = $("hint"), fileInput = $("fileInput"),
       dropVeil = $("dropVeil"), toast = $("toast"),
       shareBtn = $("shareBtn"), shareBox = $("shareBox"),
@@ -1604,6 +1609,686 @@
     rec.start(200);
     var recMs = Math.max(3600, Math.min(6500, (captionDelay() + 1.5) * 1000));
     setTimeout(function () { if (rec.state !== "inactive") rec.stop(); }, recMs);
+  });
+
+  /* ---------- source code export: one self-contained HTML file ----------
+     The engine below is a clean standalone copy of the portrait logic
+     (scatter-then-assemble, cursor void, Drone/ASCII modes, animation
+     styles, palettes) with no panel, share or background-picker code.
+     It is never run on this page: the Source Code button serializes it
+     into the downloaded file together with the current settings and
+     the current image as a data URL, so the file runs anywhere by
+     double-clicking it, with no server and no external dependencies. */
+  function standalonePortraitEngine(options, imageDataUrl) {
+    "use strict";
+    var canvas = document.getElementById("scene");
+    var ctx = canvas.getContext("2d");
+    var photoInput = document.getElementById("photo");
+    var replayBtn = document.getElementById("replay");
+    var pauseBtn = document.getElementById("pause");
+    var modeBtn = document.getElementById("modeBtn");
+
+    var W = 0, H = 0, DPR = 1;
+    var mode = options.mode === "ascii" ? "ascii" : "drone";
+    var animStyle = ["swarm", "typewriter", "shimmer", "wave", "matrix", "static"]
+      .indexOf(options.style) > -1 ? options.style : "swarm";
+    var palette = ["original", "neon", "terminal", "amber", "mono"]
+      .indexOf(options.palette) > -1 ? options.palette : "original";
+    var detail = Math.max(60, Math.min(220, parseInt(options.detail, 10) || 160));
+    var scatterAmt = Math.max(0, Math.min(100,
+      isNaN(parseInt(options.scatter, 10)) ? 100 : parseInt(options.scatter, 10)));
+    var caption = String(options.caption || "").trim().toUpperCase().slice(0, 24);
+    var keepDark = !!options.keepDarkPixels;
+    var reducedMotion = !!(window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+    var paused = false, animClock = 0, lastTs = 0, startAt = 0, captionBorn = 0;
+    var assembling = false;
+    var sourceCanvas = null, sourceAspect = 0.82;
+    var particles = [], cell = 6, stars = [];
+    var rect = { x: 0, y: 0, w: 0, h: 0 };
+    var RAMP = " .:-=+*#%@";
+    var pointer = { active: false, x: -9999, y: -9999, tx: -9999, ty: -9999 };
+    var anyDisplaced = false;
+
+    /* Scatter timing: at scatter 100 the dots stay fully scattered for
+       about 2.15s, then fly home staggered, all settled by about 4.75s.
+       Position is a pure function of elapsed clock time, so the intro
+       takes the same wall-clock time at any frame rate. */
+    function scatterHold() { return 0.15 + (scatterAmt / 100) * 2.0; }
+    function scatterStagger() { return 0.25 + (scatterAmt / 100) * 0.8; }
+    function scatterTravel() { return 0.9 + (scatterAmt / 100) * 0.65; }
+    function introDuration() { return scatterHold() + scatterStagger() + scatterTravel(); }
+    function captionDelay() {
+      if (animStyle === "swarm") return Math.max(0.8, introDuration() - 0.7);
+      if (animStyle === "matrix") return scatterHold() * 0.55 + 1.4;
+      if (animStyle === "typewriter") return scatterHold() * 0.55 + 2.2;
+      if (animStyle === "shimmer" || animStyle === "wave") return scatterHold() + 0.9;
+      return 0.3;
+    }
+
+    function clamp255(v) { return v < 0 ? 0 : v > 255 ? 255 : Math.round(v); }
+    function lerp3(a, b, t) {
+      return [clamp255(a[0] + (b[0] - a[0]) * t),
+              clamp255(a[1] + (b[1] - a[1]) * t),
+              clamp255(a[2] + (b[2] - a[2]) * t)];
+    }
+    function paletteColor(r, g, b, lum) {
+      var t = lum / 255;
+      if (palette === "original") {
+        var avg = (r + g + b) / 3, k = 1.22;
+        return [clamp255((avg + (r - avg) * k) * 1.12 + 8),
+                clamp255((avg + (g - avg) * k) * 1.12 + 8),
+                clamp255((avg + (b - avg) * k) * 1.12 + 12)];
+      }
+      if (palette === "neon") {
+        if (t < 0.45) return lerp3([46, 16, 101], [139, 92, 246], t / 0.45);
+        if (t < 0.78) return lerp3([139, 92, 246], [232, 121, 249], (t - 0.45) / 0.33);
+        return lerp3([232, 121, 249], [255, 255, 255], (t - 0.78) / 0.22);
+      }
+      if (palette === "terminal") return lerp3([2, 32, 8], [74, 255, 140], Math.pow(t, 0.8));
+      if (palette === "amber") return lerp3([40, 18, 2], [255, 196, 86], Math.pow(t, 0.85));
+      var v = clamp255(30 + lum * 0.92);
+      return [v, v, clamp255(v + 6)];
+    }
+
+    function computeRect() {
+      var top = 16, barReserve = 88;
+      var captionH = caption ? 58 : 18;
+      var availH = Math.max(110, H - top - barReserve - captionH);
+      var availW = Math.max(160, W - 28);
+      var w = availW, h = w / sourceAspect;
+      if (h > availH) { h = availH; w = h * sourceAspect; }
+      rect = { x: (W - w) / 2, y: top + (availH - h) / 2, w: w, h: h };
+    }
+    function seedStars() {
+      stars = [];
+      var n = Math.round(W * H / 9000);
+      for (var i = 0; i < n; i++) {
+        stars.push({ x: Math.random() * W, y: Math.random() * H * 0.92,
+          r: Math.random() * 1.3 + 0.3, p: Math.random() * Math.PI * 2,
+          s: 0.6 + Math.random() * 1.8, lime: Math.random() < 0.12 });
+      }
+    }
+
+    function buildParticles(assemble) {
+      if (!sourceCanvas) return;
+      computeRect();
+      var cols = detail;
+      var rows = Math.max(10, Math.round(cols / sourceAspect));
+      while (cols * rows > 34000) {
+        cols = Math.round(cols * 0.92);
+        rows = Math.round(cols / sourceAspect);
+      }
+      var sample = document.createElement("canvas");
+      sample.width = cols; sample.height = rows;
+      var sg = sample.getContext("2d", { willReadFrequently: true });
+      sg.drawImage(sourceCanvas, 0, 0, cols, rows);
+      var data;
+      try { data = sg.getImageData(0, 0, cols, rows).data; }
+      catch (e) { return; }
+      cell = rect.w / cols;
+      particles = [];
+      for (var y = 0; y < rows; y++) {
+        for (var x = 0; x < cols; x++) {
+          var i = (y * cols + x) * 4;
+          if (data[i + 3] < 40) continue;
+          var r = data[i], g = data[i + 1], b = data[i + 2];
+          var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          if (!keepDark && lum < 7) continue;
+          particles.push({
+            tx: rect.x + (x + 0.5) * cell,
+            ty: rect.y + (y + 0.5) * (rect.h / rows),
+            x: 0, y: 0, sx: 0, sy: 0, dx0: 0, dy0: 0, cx: 0, cy: 0,
+            travel: 1, wPhase: 0, wSpeed: 1, wRad: 10, orbit: 0,
+            ox: 0, oy: 0, ovx: 0, ovy: 0,
+            r: r, g: g, b: b, lum: lum,
+            col: paletteColor(r, g, b, lum),
+            ch: RAMP[Math.min(RAMP.length - 1, Math.floor(lum / 256 * RAMP.length))],
+            phase: Math.random() * Math.PI * 2,
+            delay: 0,
+            order: (y * cols + x) / (cols * rows),
+            colIdx: x / cols
+          });
+        }
+      }
+      startAt = animClock;
+      captionBorn = animClock + (assemble ? captionDelay() : 0);
+      scatter(assemble);
+    }
+
+    /* Where a particle drifts at absolute time t while scattered: the
+       whole cloud slowly swirls around the screen centre, plus each
+       particle's own wander. Pure function of time. */
+    function driftXY(p, t) {
+      var ang = p.orbit * Math.max(0, t - startAt);
+      var ca = Math.cos(ang), sa = Math.sin(ang);
+      var rx = p.sx - W / 2, ry = p.sy - H / 2;
+      var bx = W / 2 + rx * ca - ry * sa;
+      var by = H / 2 + rx * sa + ry * ca;
+      var wa = t * p.wSpeed + p.wPhase;
+      var wb = t * p.wSpeed * 0.37 + p.wPhase * 1.7;
+      p._driftX = bx + Math.cos(wa) * p.wRad + Math.cos(wb) * p.wRad * 0.6;
+      p._driftY = by + Math.sin(wa) * p.wRad * 0.8 + Math.sin(wb) * p.wRad * 0.5;
+    }
+
+    function scatter(assemble) {
+      assembling = !!assemble;
+      var f = scatterAmt / 100;
+      var hold = scatterHold(), stag = scatterStagger();
+      var spread = Math.pow(f, 0.7);
+      var cx = (rect.x + rect.w / 2) + (W / 2 - (rect.x + rect.w / 2)) * spread;
+      var cy = (rect.y + rect.h / 2) + (H / 2 - (rect.y + rect.h / 2)) * spread;
+      var halfX = rect.w * 0.55 + (W * 0.58 - rect.w * 0.55) * spread;
+      var halfY = rect.h * 0.55 + (H * 0.60 - rect.h * 0.55) * spread;
+      var edgeExp = 1 - 0.32 * f;
+      for (var i = 0; i < particles.length; i++) {
+        var p = particles[i];
+        p.ox = 0; p.oy = 0; p.ovx = 0; p.ovy = 0;
+        p.wPhase = Math.random() * Math.PI * 2;
+        p.wSpeed = (0.55 + Math.random() * 1.25) * (0.6 + 0.65 * f);
+        p.wRad = (8 + Math.random() * 34) * (0.25 + 0.95 * f);
+        p.orbit = (0.03 + 0.11 * f) * (0.45 + Math.random() * 1.1);
+        if (!assemble || animStyle === "static") {
+          p.sx = p.tx; p.sy = p.ty; p.x = p.tx; p.y = p.ty; p.delay = 0;
+        } else if (animStyle === "matrix") {
+          p.sx = p.tx;
+          p.sy = p.ty - (120 + Math.random() * H * (0.35 + 1.1 * f));
+          p.x = p.sx; p.y = p.sy;
+          p.delay = hold * 0.55 + p.colIdx * (0.5 + 0.5 * f);
+        } else if (animStyle === "typewriter") {
+          p.sx = p.tx; p.sy = p.ty; p.x = p.tx; p.y = p.ty;
+          p.delay = hold * 0.55;
+        } else {
+          var ux = Math.random() * 2 - 1, uy = Math.random() * 2 - 1;
+          p.sx = cx + (ux < 0 ? -1 : 1) * Math.pow(Math.abs(ux), edgeExp) * halfX;
+          p.sy = cy + (uy < 0 ? -1 : 1) * Math.pow(Math.abs(uy), edgeExp) * halfY;
+          p.x = p.sx; p.y = p.sy;
+          p.delay = animStyle === "swarm"
+            ? hold + Math.random() * stag
+            : Math.random() * stag * 0.7;
+        }
+        if (assemble && animStyle === "swarm") {
+          driftXY(p, startAt + p.delay);
+          p.dx0 = p._driftX; p.dy0 = p._driftY;
+        } else {
+          p.dx0 = p.sx; p.dy0 = p.sy;
+        }
+        var fdx = p.tx - p.dx0, fdy = p.ty - p.dy0;
+        var fdist = Math.sqrt(fdx * fdx + fdy * fdy) || 1;
+        var hsh = Math.sin(p.phase * 12.9898) * 43758.5453;
+        hsh = hsh - Math.floor(hsh);
+        var bow = Math.min(90 + 110 * f, fdist * (0.16 + 0.18 * f)) * (hsh - 0.5) * 2;
+        p.cx = (p.dx0 + p.tx) / 2 + (-fdy / fdist) * bow;
+        p.cy = (p.dy0 + p.ty) / 2 + (fdx / fdist) * bow;
+        p.travel = scatterTravel() * (0.85 + 0.15 * Math.random());
+      }
+    }
+
+    function drawBackground(t) {
+      ctx.fillStyle = "#050807";
+      ctx.fillRect(0, 0, W, H);
+      var grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "#070b08");
+      grad.addColorStop(0.55, "#050807");
+      grad.addColorStop(1, "#030504");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      var vig = ctx.createRadialGradient(W / 2, H * 0.46, Math.min(W, H) * 0.32,
+                                         W / 2, H * 0.52, Math.max(W, H) * 0.78);
+      vig.addColorStop(0, "rgba(0,0,0,0)");
+      vig.addColorStop(1, "rgba(0,0,0,.55)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+      for (var i = 0; i < stars.length; i++) {
+        var s = stars[i];
+        var tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.s + s.p));
+        ctx.globalAlpha = tw * (s.lime ? 0.75 : 0.9);
+        ctx.fillStyle = s.lime ? "#a3e635" : "#ffffff";
+        ctx.fillRect(s.x, s.y, s.r, s.r);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawParticles(t, realDt) {
+      var elapsed = t - startAt;
+      var dotR = Math.max(0.7, cell * 0.34);
+      if (mode === "ascii") {
+        ctx.font = "600 " + Math.max(4, cell * 1.12) +
+          "px ui-monospace, Menlo, Consolas, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      }
+      var pdt = Math.min(0.033, realDt || 0.016);
+      if (pointer.active) {
+        var ease = 1 - Math.exp(-22 * pdt);
+        pointer.x += (pointer.tx - pointer.x) * ease;
+        pointer.y += (pointer.ty - pointer.y) * ease;
+      }
+      /* Small cursor void: radius 9% of portrait width (clamped 20 to
+         42px), influence ending at 1.25x that, so the face outside the
+         dotted rim does not move at all. */
+      var R = rect.w ? Math.max(20, Math.min(42, rect.w * 0.09)) : 30;
+      var Ri = R * 1.25, Ri2 = Ri * Ri;
+      var interact = pointer.active || anyDisplaced;
+      anyDisplaced = false;
+      var springK = 140, springC = 19;
+
+      for (var i = 0; i < particles.length; i++) {
+        var p = particles[i];
+        var alpha = 1, scale = 1, px = p.x, py = p.y, hidden = false;
+
+        if (animStyle === "swarm") {
+          if (assembling && elapsed <= p.delay) {
+            driftXY(p, t);
+            px = p._driftX; py = p._driftY;
+            alpha = 0.72 + 0.28 * Math.sin(t * 2.1 + p.phase);
+            scale = 0.92;
+          } else if (assembling && elapsed < p.delay + p.travel) {
+            var u = (elapsed - p.delay) / p.travel;
+            var e = u * u * (3 - 2 * u);
+            var inv = 1 - e;
+            px = inv * inv * p.dx0 + 2 * inv * e * p.cx + e * e * p.tx;
+            py = inv * inv * p.dy0 + 2 * inv * e * p.cy + e * e * p.ty;
+            alpha = (0.72 + 0.28 * Math.sin(t * 2.1 + p.phase)) * (1 - u) +
+                    (0.82 + 0.18 * Math.sin(t * 2.1 + p.phase)) * u;
+            scale = 0.92 + 0.08 * u;
+          } else {
+            px = p.tx; py = p.ty;
+            alpha = 0.82 + 0.18 * Math.sin(t * 2.1 + p.phase);
+          }
+          p.x = px; p.y = py;
+        } else if (animStyle === "typewriter") {
+          var prog = assembling ? (elapsed - p.delay) / 2.6 : 1e9;
+          px = p.tx; py = p.ty;
+          if (p.order > prog) hidden = true;
+          var just = prog - p.order;
+          alpha = Math.min(1, just * 22);
+          scale = just < 0.02 ? 1.7 : 1;
+        } else if (animStyle === "shimmer" || animStyle === "wave") {
+          var ip = assembling
+            ? Math.min(1, Math.max(0, (elapsed - p.delay) / (scatterHold() + 1.1)))
+            : 1;
+          var ie = 1 - Math.pow(1 - ip, 3);
+          var bx = p.sx + (p.tx - p.sx) * ie;
+          var by = p.sy + (p.ty - p.sy) * ie;
+          if (animStyle === "shimmer") {
+            var tw = 0.5 + 0.5 * Math.sin(t * 3.2 + p.phase * 3);
+            alpha = 0.45 + 0.55 * tw;
+            scale = 0.8 + 0.45 * tw;
+            px = bx; py = by;
+          } else {
+            py = by + Math.sin(p.tx * 0.018 - t * 3.4) * cell * 0.85 * ie;
+            px = bx + Math.cos(p.ty * 0.014 - t * 2.6) * cell * 0.4 * ie;
+            alpha = 0.78 + 0.22 * Math.sin(p.tx * 0.018 - t * 3.4 + 1.2);
+            scale = 1 + 0.22 * Math.sin(p.tx * 0.02 - t * 3.4);
+          }
+        } else if (animStyle === "matrix") {
+          var fallT = assembling ? Math.max(0, elapsed - p.delay) : 1e9;
+          p.y = Math.min(p.ty, p.sy + (520 + scatterAmt * 4.2) * fallT);
+          px = p.tx; py = p.y;
+          alpha = p.y < p.ty - 2 ? 0.95 : 0.85 + 0.15 * Math.sin(t * 2 + p.phase);
+          if (py < -10) hidden = true;
+        } else {
+          px = p.tx; py = p.ty; alpha = 1;
+        }
+
+        var glow = 0;
+        if (interact) {
+          var desOx = 0, desOy = 0;
+          if (pointer.active) {
+            var mdx = px - pointer.x, mdy = py - pointer.y;
+            var md2 = mdx * mdx + mdy * mdy;
+            if (md2 < Ri2) {
+              var md = Math.sqrt(md2);
+              var dirX, dirY;
+              if (md < 0.5) {
+                dirX = Math.cos(p.phase); dirY = Math.sin(p.phase); md = 0.5;
+              } else {
+                dirX = mdx / md; dirY = mdy / md;
+              }
+              var push;
+              if (md < R) {
+                var q = md / R;
+                var hsh2 = Math.sin(p.phase * 78.233) * 43758.5453;
+                hsh2 = hsh2 - Math.floor(hsh2);
+                var landR = R * (1.02 + 0.20 * Math.pow(q, 1.35)) +
+                  (hsh2 - 0.5) * cell * 1.2;
+                push = landR - md;
+              } else {
+                var uu = (md - R) / (Ri - R);
+                push = R * 0.22 * Math.pow(1 - uu, 1.7);
+              }
+              var swirl = push * 0.07;
+              desOx = dirX * push - dirY * swirl;
+              desOy = dirY * push + dirX * swirl;
+            }
+          }
+          if (desOx !== 0 || desOy !== 0 ||
+              Math.abs(p.ox) > 0.02 || Math.abs(p.oy) > 0.02 ||
+              Math.abs(p.ovx) > 0.4 || Math.abs(p.ovy) > 0.4) {
+            p.ovx += (springK * (desOx - p.ox) - springC * p.ovx) * pdt;
+            p.ovy += (springK * (desOy - p.oy) - springC * p.ovy) * pdt;
+            p.ox += p.ovx * pdt;
+            p.oy += p.ovy * pdt;
+            anyDisplaced = true;
+          } else if (p.ox !== 0 || p.oy !== 0) {
+            p.ox = 0; p.oy = 0; p.ovx = 0; p.ovy = 0;
+          }
+          if (p.ox !== 0 || p.oy !== 0) {
+            var disp = Math.sqrt(p.ox * p.ox + p.oy * p.oy);
+            glow = Math.min(1, disp / (R * 0.55));
+            px += p.ox; py += p.oy;
+            scale *= 1 + 0.10 * glow;
+            alpha = Math.min(1, alpha * (1 + 0.08 * glow));
+          }
+        }
+        if (hidden) continue;
+
+        var dim = 0.35 + 0.65 * Math.min(1, p.lum / 150);
+        ctx.globalAlpha = Math.max(0.06, Math.min(1, alpha * dim));
+        ctx.fillStyle = "rgb(" + p.col[0] + "," + p.col[1] + "," + p.col[2] + ")";
+        if (mode === "drone") {
+          var r = dotR * scale * (0.55 + 0.45 * Math.min(1, p.lum / 180));
+          ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+          if (p.lum > 165 && animStyle !== "static" && glow < 0.25) {
+            ctx.globalAlpha *= 0.22;
+            ctx.beginPath(); ctx.arc(px, py, r * 2.5, 0, Math.PI * 2); ctx.fill();
+          }
+        } else {
+          if (p.ch === " ") continue;
+          ctx.fillText(p.ch, px, py);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawCaption(t) {
+      if (!caption) return;
+      var fade = Math.min(1, Math.max(0, (t - captionBorn) / 0.9));
+      if (fade <= 0) return;
+      var y = rect.y + rect.h + 34;
+      var size = Math.max(18, Math.min(40, rect.w * 0.055));
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.font = "700 " + size +
+        "px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      try { ctx.letterSpacing = Math.round(size * 0.32) + "px"; } catch (e) {}
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(163,230,53,.85)";
+      ctx.shadowBlur = 18 + 6 * Math.sin(t * 2);
+      ctx.fillText(caption, rect.x + rect.w / 2, y);
+      ctx.shadowBlur = 6;
+      ctx.fillText(caption, rect.x + rect.w / 2, y);
+      ctx.restore();
+    }
+
+    function frame(ts) {
+      requestAnimationFrame(frame);
+      if (!lastTs) lastTs = ts;
+      var rawDt = Math.max(0, (ts - lastTs) / 1000);
+      lastTs = ts;
+      if (!paused) animClock += rawDt;
+      drawBackground(animClock);
+      drawParticles(animClock, Math.min(0.05, rawDt));
+      drawCaption(animClock);
+    }
+
+    function resize(rebuild) {
+      DPR = Math.min(2, window.devicePixelRatio || 1);
+      W = window.innerWidth; H = window.innerHeight;
+      canvas.width = Math.round(W * DPR);
+      canvas.height = Math.round(H * DPR);
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      seedStars();
+      if (rebuild && sourceCanvas) buildParticles(false);
+    }
+    var resizeTimer = 0;
+    window.addEventListener("resize", function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () { resize(true); }, 160);
+    });
+
+    function loadImageSource(src, keepDarkFlag, revokeAfter) {
+      var img = new Image();
+      img.onload = function () {
+        var maxSide = 1100;
+        var scale = Math.min(1,
+          maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement("canvas");
+        c.width = Math.max(2, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(2, Math.round(img.naturalHeight * scale));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        if (revokeAfter) URL.revokeObjectURL(src);
+        sourceCanvas = c;
+        sourceAspect = c.width / c.height;
+        keepDark = keepDarkFlag;
+        if (paused) togglePause(false);
+        buildParticles(!reducedMotion);
+      };
+      img.onerror = function () { if (revokeAfter) URL.revokeObjectURL(src); };
+      img.src = src;
+    }
+    function loadImageFile(file) {
+      if (!file || !/^image\//.test(file.type)) return;
+      loadImageSource(URL.createObjectURL(file), false, true);
+    }
+    photoInput.addEventListener("change", function () {
+      if (photoInput.files && photoInput.files[0]) {
+        loadImageFile(photoInput.files[0]);
+      }
+      photoInput.value = "";
+    });
+    ["dragenter", "dragover", "dragleave", "drop"].forEach(function (ev) {
+      window.addEventListener(ev, function (e) { e.preventDefault(); });
+    });
+    window.addEventListener("drop", function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) loadImageFile(f);
+    });
+    window.addEventListener("paste", function (e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) {
+        if (/^image\//.test(items[i].type)) {
+          loadImageFile(items[i].getAsFile());
+          break;
+        }
+      }
+    });
+
+    function pointerMove(e) {
+      if (e.target !== canvas) { pointer.active = false; return; }
+      if (!pointer.active) { pointer.x = e.clientX; pointer.y = e.clientY; }
+      pointer.tx = e.clientX; pointer.ty = e.clientY;
+      pointer.active = true;
+    }
+    window.addEventListener("pointermove", pointerMove, { passive: true });
+    canvas.addEventListener("pointerdown", pointerMove);
+    window.addEventListener("pointerup", function (e) {
+      if (e.pointerType && e.pointerType !== "mouse") pointer.active = false;
+    });
+    window.addEventListener("pointercancel", function () {
+      pointer.active = false;
+    });
+    document.addEventListener("mouseleave", function () {
+      pointer.active = false;
+    });
+    window.addEventListener("blur", function () { pointer.active = false; });
+
+    function replay() {
+      if (paused) togglePause(false);
+      startAt = animClock;
+      captionBorn = animClock + captionDelay();
+      scatter(true);
+    }
+    function togglePause(force) {
+      paused = typeof force === "boolean" ? force : !paused;
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+    }
+    function updateModeLabel() {
+      modeBtn.textContent = mode === "drone" ? "Mode: Drone" : "Mode: ASCII";
+    }
+    replayBtn.addEventListener("click", replay);
+    pauseBtn.addEventListener("click", function () { togglePause(); });
+    modeBtn.addEventListener("click", function () {
+      mode = mode === "drone" ? "ascii" : "drone";
+      updateModeLabel();
+    });
+
+    updateModeLabel();
+    resize(false);
+    requestAnimationFrame(frame);
+    loadImageSource(imageDataUrl, keepDark, false);
+  }
+
+  function sourceImageDataUrl() {
+    var maxSide = 900;
+    var scale = Math.min(1,
+      maxSide / Math.max(sourceCanvas.width, sourceCanvas.height));
+    var c = document.createElement("canvas");
+    c.width = Math.max(2, Math.round(sourceCanvas.width * scale));
+    c.height = Math.max(2, Math.round(sourceCanvas.height * scale));
+    var g = c.getContext("2d");
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(sourceCanvas, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.85);
+  }
+
+  function buildStandaloneHtml() {
+    var settings = {
+      caption: caption,
+      mode: mode,
+      style: animStyle,
+      palette: palette,
+      detail: detail,
+      scatter: scatterAmt,
+      keepDarkPixels: isDemo
+    };
+    /* Escape "<" so a caption can never break out of the script tag
+       in the downloaded file. */
+    var settingsJson = JSON.stringify(settings, null, 2)
+      .replace(/</g, "\\u003c");
+    var imageJson = JSON.stringify(sourceImageDataUrl());
+    var engineSource = standalonePortraitEngine.toString();
+    var commentOpen = "<" + "!--";
+    var commentClose = "--" + ">";
+    var modeLabel = mode === "ascii" ? "Mode: ASCII" : "Mode: Drone";
+    return `<!doctype html>
+${commentOpen}
+  Drone Portrait: standalone source code
+  ======================================
+  Ye ek hi file hai. Ise double click karke browser me kholo, portrait
+  scatter hokar assemble ho jayega. Internet, server ya koi library
+  nahi chahiye, sab kuch isi file ke andar hai.
+
+  Photo badalna: neeche "Photo choose karo" dabao, ya photo ko page
+  par drag and drop / paste kar do. Cursor ya finger portrait par
+  ghumane se dots hat kar chhota sa void banayenge.
+  Replay se animation dobara chalegi, Pause se rukegi, Mode se
+  Drone dots aur ASCII characters ke beech switch hoga.
+
+  Settings badalni hon to neeche script section me OPTIONS dekho:
+    caption        portrait ke neeche ka text, khaali matlab band
+    mode           "drone" ya "ascii"
+    style          "swarm", "typewriter", "shimmer", "wave",
+                   "matrix" ya "static"
+    palette        "original", "neon", "terminal", "amber" ya "mono"
+    detail         60 se 220, zyada matlab zyada dots
+    scatter        0 se 100, zyada matlab dots zyada phail kar aayenge
+    keepDarkPixels true par photo ke kaale hisse bhi halke dots banenge
+
+  Apni photo code me hi embed karni ho to IMAGE_DATA_URL ki value apni
+  photo ke data URL se badal do.
+
+  AI agent ko dena ho to ye poori file de do aur bolo ki OPTIONS aur
+  standalonePortraitEngine function ko reuse kare. Engine ko page me
+  canvas id "scene", file input id "photo" aur buttons id "replay",
+  "pause" aur "modeBtn" chahiye. Koi dependency nahi hai.
+
+  Developed by ankiit_singhh16
+${commentClose}
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<title>Drone Portrait</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: #050807; color: #ffffff; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  #credit {
+    position: fixed; z-index: 6; top: 12px; left: 12px;
+    background: rgba(8,12,9,.82); border: 1px solid rgba(255,255,255,.10);
+    border-radius: 999px; padding: 7px 14px; font-size: 12px;
+    color: rgba(255,255,255,.72); backdrop-filter: blur(10px);
+  }
+  #credit a { color: #a3e635; font-weight: 650; text-decoration: none; }
+  #credit a:hover { text-decoration: underline; text-underline-offset: 2px; }
+  #bar {
+    position: fixed; z-index: 6; left: 50%; transform: translateX(-50%);
+    bottom: calc(14px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+    width: max-content; max-width: calc(100vw - 16px);
+  }
+  #bar button, #photoLabel {
+    font: inherit; font-size: 13.5px; font-weight: 600; color: #ffffff;
+    min-height: 44px; display: inline-flex; align-items: center;
+    background: rgba(8,12,9,.88); border: 1px solid rgba(255,255,255,.14);
+    border-radius: 999px; padding: 10px 18px; cursor: pointer;
+    backdrop-filter: blur(12px); box-shadow: 0 14px 36px rgba(0,0,0,.5);
+    transition: background .18s, border-color .18s, transform .15s;
+    white-space: nowrap;
+  }
+  #bar button:hover, #photoLabel:hover { background: rgba(255,255,255,.10); border-color: rgba(163,230,53,.5); transform: translateY(-1px); }
+  #bar button:focus-visible, #photoLabel:focus-within { outline: 2px solid #a3e635; outline-offset: 2px; }
+  #photoLabel { background: #a3e635; border-color: #a3e635; color: #0a0f05; font-weight: 750; }
+  #photoLabel:hover { background: #bef264; border-color: #bef264; }
+  #photo { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+  @media (max-width: 560px) {
+    #bar button, #photoLabel { font-size: 12.5px; padding: 9px 14px; min-height: 42px; }
+    #credit { font-size: 11px; padding: 6px 11px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Drone light portrait canvas"></canvas>
+<div id="credit">Developed by <a href="https://www.instagram.com/ankiit_singhh16" target="_blank" rel="noopener noreferrer">ankiit_singhh16</a></div>
+<div id="bar">
+  <label id="photoLabel">Photo choose karo<input id="photo" type="file" accept="image/*" /></label>
+  <button id="replay" type="button">Replay</button>
+  <button id="pause" type="button">Pause</button>
+  <button id="modeBtn" type="button">${modeLabel}</button>
+</div>
+<script>
+var OPTIONS = ${settingsJson};
+var IMAGE_DATA_URL = ${imageJson};
+(${engineSource})(OPTIONS, IMAGE_DATA_URL);
+<\/script>
+</body>
+</html>
+`;
+  }
+
+  sourceCodeBtn.addEventListener("click", function () {
+    if (!sourceCanvas) {
+      showToast("Photo load ho rahi hai — ek second baad Source Code dabao");
+      return;
+    }
+    try {
+      var html = buildStandaloneHtml();
+      download(new Blob([html], { type: "text/html;charset=utf-8" }),
+        "drone-portrait-code.html");
+      showToast("Source code download ho gaya");
+    } catch (e) {
+      showToast("Source code nahi ban paya — phir se try karo");
+    }
   });
 
   function setUiHidden(hidden) {
