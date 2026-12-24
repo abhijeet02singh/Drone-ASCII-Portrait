@@ -521,6 +521,7 @@
   var BG_IDS = ["midnight-city", "pure-black", "starry", "aurora", "matrix", "nebula"]
     .concat(Object.keys(BG_PHOTOS));
   var bgImages = {};
+  var bgCache = { key: "", canvas: null };  // pre-blurred/dimmed photo background
   var detail = 160;
   var scatterAmt = 100;            // 0 = minimal/quick, 100 = beyond the edges, longest scatter (default)
   var assembling = false;          // true while a scatter-then-assemble intro is armed
@@ -632,11 +633,11 @@
   function computeRect() {
     var reserve = panelReserve();
     var top = stageTop();
-    var captionH = caption ? 64 : 20;
+    var captionH = caption ? (W <= 760 ? 46 : 64) : 20;
     // Portrait uses most of the viewport height: only the caption strip
     // (and any bottom safe-area padding) is reserved below it.
     // In view mode also reserve the Replay/Pause bar at the bottom.
-    var availH = Math.max(160, H - top - captionH - bottomPad - (viewMode ? 104 : 6));
+    var availH = Math.max(110, H - top - captionH - bottomPad - (viewMode ? 104 : 6));
     var availW = Math.max(160, W - reserve - 32);
     var w = availW, h = w / sourceAspect;
     if (h > availH) { h = availH; w = h * sourceAspect; }
@@ -868,24 +869,36 @@
     return bgImages[id];
   }
 
+  /* Photo backgrounds are a backdrop, never a competing image: they are
+     blurred and dimmed ~50% once into an offscreen cache (per size),
+     then drawn FIRST each frame, behind the portrait backdrop panel. */
   function drawPhotoBackground(id) {
     ctx.fillStyle = "#050807";
     ctx.fillRect(0, 0, W, H);
     var img = bgPhotoImage(id);
-    if (img.complete && img.naturalWidth) {
+    if (!(img.complete && img.naturalWidth)) return;
+    var key = id + "|" + W + "x" + H;
+    if (bgCache.key !== key) {
+      var c = document.createElement("canvas");
+      c.width = Math.max(2, W); c.height = Math.max(2, H);
+      var g = c.getContext("2d");
+      g.fillStyle = "#050807";
+      g.fillRect(0, 0, W, H);
       var scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
-      var dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
-      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      var dw = img.naturalWidth * scale + 48, dh = img.naturalHeight * scale + 48;
+      try { g.filter = "blur(7px) brightness(.8) saturate(.92)"; } catch (e) {}
+      g.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      try { g.filter = "none"; } catch (e) {}
+      g.fillStyle = "rgba(2,5,3,.52)";
+      g.fillRect(0, 0, W, H);
+      var shade = g.createLinearGradient(0, H * 0.55, 0, H);
+      shade.addColorStop(0, "rgba(0,0,0,0)");
+      shade.addColorStop(1, "rgba(0,0,0,.45)");
+      g.fillStyle = shade;
+      g.fillRect(0, H * 0.55, W, H * 0.45);
+      bgCache = { key: key, canvas: c };
     }
-    /* Dark overlay so portrait dots and the white caption stay
-       readable even over the lightest photo backgrounds. */
-    ctx.fillStyle = "rgba(0,0,0,.32)";
-    ctx.fillRect(0, 0, W, H);
-    var shade = ctx.createLinearGradient(0, H * 0.62, 0, H);
-    shade.addColorStop(0, "rgba(0,0,0,0)");
-    shade.addColorStop(1, "rgba(0,0,0,.38)");
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, H * 0.62, W, H * 0.38);
+    ctx.drawImage(bgCache.canvas, 0, 0, W, H);
   }
 
   function hash01(n) {
@@ -911,10 +924,10 @@
 
     if (backgroundId === "nebula") {
       var blobs = [
-        [0.30, 0.34, 0.46, "163,230,53", 0.26],
-        [0.72, 0.58, 0.42, "255,255,255", 0.15],
-        [0.62, 0.20, 0.36, "132,204,22", 0.20],
-        [0.44, 0.78, 0.40, "190,242,100", 0.13]
+        [0.30, 0.34, 0.46, "163,230,53", 0.17],
+        [0.72, 0.58, 0.42, "255,255,255", 0.10],
+        [0.62, 0.20, 0.36, "132,204,22", 0.13],
+        [0.44, 0.78, 0.40, "190,242,100", 0.09]
       ];
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
@@ -941,12 +954,12 @@
           if (x === -40) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
         ctx.shadowColor = "rgba(163,230,53,.8)";
-        ctx.shadowBlur = 42;
-        ctx.strokeStyle = "rgba(163,230,53," + (0.16 - band * 0.035) + ")";
+        ctx.shadowBlur = 28;
+        ctx.strokeStyle = "rgba(163,230,53," + (0.10 - band * 0.022) + ")";
         ctx.lineWidth = 52 - band * 12;
         ctx.stroke();
         ctx.shadowBlur = 12;
-        ctx.strokeStyle = "rgba(190,242,100," + (0.45 - band * 0.10) + ")";
+        ctx.strokeStyle = "rgba(190,242,100," + (0.27 - band * 0.06) + ")";
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -960,7 +973,7 @@
         for (var k = 0; k < 12; k++) {
           var dy = headY - k * 16;
           if (dy < -4 || dy > H + 4) continue;
-          ctx.globalAlpha = (1 - k / 12) * 0.65;
+          ctx.globalAlpha = (1 - k / 12) * 0.38;
           ctx.fillStyle = k === 0 ? "#d9f99d" : "#a3e635";
           ctx.beginPath();
           ctx.arc(cx, dy, k === 0 ? 2.3 : 1.8, 0, Math.PI * 2);
@@ -1196,11 +1209,18 @@
       }
       if (hidden) continue;
 
-      var dim = 0.35 + 0.65 * Math.min(1, p.lum / 150);
-      ctx.globalAlpha = Math.max(0.06, alpha * dim);
-      ctx.fillStyle = "rgb(" + p.col[0] + "," + p.col[1] + "," + p.col[2] + ")";
+      var busyBg = isBusyBackground();
+      var dim = busyBg ? 0.62 + 0.38 * Math.min(1, p.lum / 140)
+                       : 0.35 + 0.65 * Math.min(1, p.lum / 150);
+      ctx.globalAlpha = Math.max(busyBg ? 0.10 : 0.06,
+        Math.min(1, alpha * dim * (busyBg ? 1.12 : 1)));
+      ctx.fillStyle = busyBg
+        ? "rgb(" + Math.min(255, p.col[0] * 1.14 + 12) + "," +
+                   Math.min(255, p.col[1] * 1.14 + 12) + "," +
+                   Math.min(255, p.col[2] * 1.14 + 12) + ")"
+        : "rgb(" + p.col[0] + "," + p.col[1] + "," + p.col[2] + ")";
       if (mode === "drone") {
-        var r = dotR * scale * (0.55 + 0.45 * Math.min(1, p.lum / 180));
+        var r = dotR * scale * (busyBg ? 1.1 : 1) * (0.55 + 0.45 * Math.min(1, p.lum / 180));
         ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
         if (p.lum > 165 && animStyle !== "static" && glow < 0.25) { // soft glow (not on displaced rim particles)
           ctx.globalAlpha *= 0.22;
@@ -1214,11 +1234,93 @@
     ctx.globalAlpha = 1;
   }
 
+  /* Busy backgrounds (photo / aurora / matrix / nebula) get a strong
+     dark backdrop panel behind the portrait and brighter particles;
+     Pure Black / Midnight City / Starry stay subtle. */
+  function isBusyBackground() {
+    return !!BG_PHOTOS[backgroundId] || backgroundId === "aurora" ||
+           backgroundId === "matrix" || backgroundId === "nebula";
+  }
+  function roundRectPath(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+    ctx.closePath();
+  }
+  /* Layering contract (also what Save PNG/Video and share view capture):
+       1. background scene   2. fireworks + skyline
+       3. this backdrop      4. particles   5. caption
+     Nothing from the background is ever drawn over the portrait. */
+  function drawPortraitBackdrop() {
+    if (!rect.w || !rect.h) return;
+    var busy = isBusyBackground();
+    var fillA = backgroundId === "pure-black" ? 0.0
+      : backgroundId === "midnight-city" ? 0.42
+      : backgroundId === "starry" ? 0.55
+      : BG_PHOTOS[backgroundId] ? 0.86 : 0.83;
+    var padX = Math.max(14, Math.min(34, rect.w * 0.045));
+    var padY = Math.max(14, Math.min(30, rect.h * 0.035));
+    var capY = caption ? Math.min(H - bottomPad - 26,
+                                  rect.y + rect.h + (W <= 760 ? 24 : 38))
+                       : rect.y + rect.h;
+    var x0 = Math.max(panelReserve() ? panelReserve() + 4 : 6, rect.x - padX);
+    var x1 = Math.min(W - 6, rect.x + rect.w + padX);
+    var y0 = Math.max(stageTop() - 6, rect.y - padY);
+    var y1 = Math.min(H - bottomPad - (viewMode ? 104 : 6),
+                      (caption ? capY + 30 : rect.y + rect.h + padY));
+    if (x1 - x0 < 40 || y1 - y0 < 40) return;
+    var radius = 22;
+    ctx.save();
+    if (fillA > 0) {
+      /* Feathered halo: expanding, fading copies soften the frame edge
+         into the background instead of a hard box. */
+      for (var i = 3; i >= 1; i--) {
+        roundRectPath(x0 - i * 9, y0 - i * 9, (x1 - x0) + i * 18, (y1 - y0) + i * 18, radius + i * 9);
+        ctx.fillStyle = "rgba(3,6,4," + (fillA * 0.16) + ")";
+        ctx.fill();
+      }
+      ctx.shadowColor = "rgba(0,0,0,.55)";
+      ctx.shadowBlur = 34;
+      ctx.shadowOffsetY = 10;
+      roundRectPath(x0, y0, x1 - x0, y1 - y0, radius);
+      ctx.fillStyle = "rgba(4,7,5," + fillA + ")";
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      /* Gentle inner vignette so the portrait edges settle into the panel. */
+      ctx.clip();
+      var vg = ctx.createRadialGradient(rect.x + rect.w / 2, rect.y + rect.h / 2,
+        Math.min(rect.w, rect.h) * 0.34,
+        rect.x + rect.w / 2, rect.y + rect.h / 2,
+        Math.max(rect.w, rect.h) * 0.72);
+      vg.addColorStop(0, "rgba(0,0,0,0)");
+      vg.addColorStop(1, "rgba(0,0,0," + (busy ? 0.34 : 0.22) + ")");
+      ctx.fillStyle = vg;
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
+      ctx.save();
+    }
+    /* Thin professional frame: lime-tinted on busy backgrounds,
+       barely-there white on the dark scenes. */
+    roundRectPath(x0, y0, x1 - x0, y1 - y0, radius);
+    ctx.strokeStyle = busy ? "rgba(163,230,53,.30)" : "rgba(255,255,255,.10)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    roundRectPath(x0 + 1, y0 + 1, (x1 - x0) - 2, (y1 - y0) - 2, radius - 1);
+    ctx.strokeStyle = "rgba(255,255,255,.05)";
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawCaption(t) {
     if (!caption) return;
     var fade = Math.min(1, Math.max(0, (t - captionBorn) / 0.9));
     if (fade <= 0) return;
-    var y = Math.min(H - bottomPad - 26, rect.y + rect.h + 38);
+    var y = Math.min(H - bottomPad - 26, rect.y + rect.h + (W <= 760 ? 24 : 38));
     var size = Math.max(18, Math.min(40, rect.w * 0.055));
     ctx.save();
     ctx.globalAlpha = fade;
@@ -1226,8 +1328,8 @@
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     try { ctx.letterSpacing = Math.round(size * 0.32) + "px"; } catch (e) {}
     ctx.fillStyle = "#ffffff";
-    if (BG_PHOTOS[backgroundId]) {
-      // Photo background: strong dark shadow keeps the white caption readable.
+    if (isBusyBackground()) {
+      // Busy background: strong dark shadow keeps the white caption readable.
       ctx.shadowColor = "rgba(0,0,0,.9)";
       ctx.shadowBlur = 14;
       ctx.fillText(caption, rect.x + rect.w / 2, y);
@@ -1257,9 +1359,12 @@
     if (!paused) animClock += rawDt;
     var dt = Math.min(0.05, rawDt);
     drawBackground(animClock);
-    if (backgroundId === "midnight-city") drawFireworks(paused ? 0 : dt);
+    if (backgroundId === "midnight-city") {
+      drawFireworks(paused ? 0 : dt);
+      drawSkyline();
+    }
+    drawPortraitBackdrop();
     drawParticles(animClock, paused ? 0 : dt, dt);
-    if (backgroundId === "midnight-city") drawSkyline();
     drawCaption(animClock);
   }
 
@@ -1431,7 +1536,8 @@
     });
     if (bgNameEl) bgNameEl.innerHTML = "Background: <b></b>";
     if (bgNameEl) bgNameEl.querySelector("b").textContent = name;
-    if (!silent) showToast("Background: " + name);
+    /* No toast: the panel already shows the chosen background name,
+       and a floating pill over the portrait only gets in the way. */
   }
   bgThumbs.forEach(function (btn) {
     btn.addEventListener("click", function () {
