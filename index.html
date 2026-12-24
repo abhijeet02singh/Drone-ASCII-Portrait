@@ -871,7 +871,7 @@
 
   /* Photo backgrounds are a backdrop, never a competing image: they are
      blurred and dimmed ~50% once into an offscreen cache (per size),
-     then drawn FIRST each frame, behind the portrait backdrop panel. */
+     then drawn FIRST each frame, behind the portrait. */
   function drawPhotoBackground(id) {
     ctx.fillStyle = "#050807";
     ctx.fillRect(0, 0, W, H);
@@ -1209,18 +1209,18 @@
       }
       if (hidden) continue;
 
-      var framedBg = isFramedBackground();
-      var dim = framedBg ? 0.62 + 0.38 * Math.min(1, p.lum / 140)
+      var photoBg = isPhotoBackground();
+      var dim = photoBg ? 0.62 + 0.38 * Math.min(1, p.lum / 140)
                        : 0.35 + 0.65 * Math.min(1, p.lum / 150);
-      ctx.globalAlpha = Math.max(framedBg ? 0.10 : 0.06,
-        Math.min(1, alpha * dim * (framedBg ? 1.12 : 1)));
-      ctx.fillStyle = framedBg
+      ctx.globalAlpha = Math.max(photoBg ? 0.10 : 0.06,
+        Math.min(1, alpha * dim * (photoBg ? 1.12 : 1)));
+      ctx.fillStyle = photoBg
         ? "rgb(" + Math.min(255, p.col[0] * 1.14 + 12) + "," +
                    Math.min(255, p.col[1] * 1.14 + 12) + "," +
                    Math.min(255, p.col[2] * 1.14 + 12) + ")"
         : "rgb(" + p.col[0] + "," + p.col[1] + "," + p.col[2] + ")";
       if (mode === "drone") {
-        var r = dotR * scale * (framedBg ? 1.1 : 1) * (0.55 + 0.45 * Math.min(1, p.lum / 180));
+        var r = dotR * scale * (photoBg ? 1.1 : 1) * (0.55 + 0.45 * Math.min(1, p.lum / 180));
         ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
         if (p.lum > 165 && animStyle !== "static" && glow < 0.25) { // soft glow (not on displaced rim particles)
           ctx.globalAlpha *= 0.22;
@@ -1234,87 +1234,43 @@
     ctx.globalAlpha = 1;
   }
 
-  /* Split treatment by background type:
-     - PHOTO backgrounds (the user's reference images) get the framed
-       look: blurred/dimmed backdrop + dark frame panel + brighter
-       particles, so the portrait stays clear over the photo.
-     - READY-MADE scenes (Midnight City, Pure Black, Starry Sky, Lime
-       Aurora, Matrix Rain, Nebula) keep their original full-screen
-       look: portrait directly on the scene, no frame/backdrop box. */
-  function isFramedBackground() {
+  /* No frame on any background: the portrait sits directly on the
+     scene. Photo backgrounds are blurred + dimmed (see
+     drawPhotoBackground) and their particles are drawn a little
+     brighter/larger, so the portrait stays readable without any
+     panel, border, box or shadow around it. */
+  function isPhotoBackground() {
     return !!BG_PHOTOS[backgroundId];
-  }
-  function roundRectPath(x, y, w, h, r) {
-    r = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
-    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
-    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
-    ctx.closePath();
   }
   /* Layering contract (also what Save PNG/Video and share view capture):
        1. background scene   2. fireworks + skyline
-       3. this backdrop      4. particles   5. caption
-     Nothing from the background is ever drawn over the portrait.
-     The dark frame panel is drawn ONLY for photo backgrounds;
-     ready-made scenes show the portrait directly on the full-screen
-     scene exactly as they did originally (no frame, no backdrop box). */
+       3. soft shade         4. particles   5. caption
+     Nothing from the background is ever drawn over the portrait, and
+     no frame/border/box is drawn around it on any background. For
+     photo backgrounds only, a very soft feathered dark vignette
+     (radial gradient fading fully to transparent, so it has no
+     visible edge or rectangle outline) sits behind the portrait and
+     caption to keep them readable over lighter photos. */
   function drawPortraitBackdrop() {
     if (!rect.w || !rect.h) return;
-    if (!isFramedBackground()) return;
-    var fillA = 0.86;
-    var padX = Math.max(14, Math.min(34, rect.w * 0.045));
-    var padY = Math.max(14, Math.min(30, rect.h * 0.035));
-    var capY = caption ? Math.min(H - bottomPad - 26,
-                                  rect.y + rect.h + (W <= 760 ? 24 : 38))
-                       : rect.y + rect.h;
-    var x0 = Math.max(panelReserve() ? panelReserve() + 4 : 6, rect.x - padX);
-    var x1 = Math.min(W - 6, rect.x + rect.w + padX);
-    var y0 = Math.max(stageTop() - 6, rect.y - padY);
-    var y1 = Math.min(H - bottomPad - (viewMode ? 104 : 6),
-                      (caption ? capY + 30 : rect.y + rect.h + padY));
-    if (x1 - x0 < 40 || y1 - y0 < 40) return;
-    var radius = 22;
+    if (!isPhotoBackground()) return;
+    var cx = rect.x + rect.w / 2;
+    var cy = rect.y + rect.h / 2 + (caption ? 16 : 0);
+    var rx = rect.w * 0.74;
+    var ry = rect.h * 0.62 + (caption ? 44 : 0);
+    if (rx < 20 || ry < 20) return;
     ctx.save();
-    if (fillA > 0) {
-      /* Feathered halo: expanding, fading copies soften the frame edge
-         into the background instead of a hard box. */
-      for (var i = 3; i >= 1; i--) {
-        roundRectPath(x0 - i * 9, y0 - i * 9, (x1 - x0) + i * 18, (y1 - y0) + i * 18, radius + i * 9);
-        ctx.fillStyle = "rgba(3,6,4," + (fillA * 0.16) + ")";
-        ctx.fill();
-      }
-      ctx.shadowColor = "rgba(0,0,0,.55)";
-      ctx.shadowBlur = 34;
-      ctx.shadowOffsetY = 10;
-      roundRectPath(x0, y0, x1 - x0, y1 - y0, radius);
-      ctx.fillStyle = "rgba(4,7,5," + fillA + ")";
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      /* Gentle inner vignette so the portrait edges settle into the panel. */
-      ctx.clip();
-      var vg = ctx.createRadialGradient(rect.x + rect.w / 2, rect.y + rect.h / 2,
-        Math.min(rect.w, rect.h) * 0.34,
-        rect.x + rect.w / 2, rect.y + rect.h / 2,
-        Math.max(rect.w, rect.h) * 0.72);
-      vg.addColorStop(0, "rgba(0,0,0,0)");
-      vg.addColorStop(1, "rgba(0,0,0,0.34)");
-      ctx.fillStyle = vg;
-      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      ctx.restore();
-      ctx.save();
-    }
-    /* Thin lime-tinted frame around the photo-background panel. */
-    roundRectPath(x0, y0, x1 - x0, y1 - y0, radius);
-    ctx.strokeStyle = "rgba(163,230,53,.30)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    roundRectPath(x0 + 1, y0 + 1, (x1 - x0) - 2, (y1 - y0) - 2, radius - 1);
-    ctx.strokeStyle = "rgba(255,255,255,.05)";
-    ctx.stroke();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+    var g = ctx.createRadialGradient(0, 0, rx * 0.22, 0, 0, rx);
+    g.addColorStop(0, "rgba(2,5,3,.40)");
+    g.addColorStop(0.55, "rgba(2,5,3,.28)");
+    g.addColorStop(0.82, "rgba(2,5,3,.11)");
+    g.addColorStop(1, "rgba(2,5,3,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -1330,8 +1286,8 @@
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     try { ctx.letterSpacing = Math.round(size * 0.32) + "px"; } catch (e) {}
     ctx.fillStyle = "#ffffff";
-    if (isFramedBackground()) {
-      // Photo background: strong dark shadow keeps the white caption readable in the frame.
+    if (isPhotoBackground()) {
+      // Photo background: strong dark shadow keeps the white caption readable over the photo.
       ctx.shadowColor = "rgba(0,0,0,.9)";
       ctx.shadowBlur = 14;
       ctx.fillText(caption, rect.x + rect.w / 2, y);
