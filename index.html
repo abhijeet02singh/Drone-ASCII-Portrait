@@ -723,9 +723,27 @@
         if (!isDemo && lum < 7) continue;          // near-black photo areas stay dark
         // demo poster: keep dark pixels too, as faint dots, so the
         // full image rectangle stays visible against the night sky
+        /* Frameless edge feather: alpha/size ramp down over the outer
+           ~14% on every side (stronger at corners, and stronger still
+           for very dark source pixels, which are what made the portrait
+           read as a hard rectangular slab). 1 in the interior — the face
+           is central and untouched — 0 at the very edge, so the dots
+           dissolve into whatever background is behind them. The ramp is
+           near-linear rather than smoothstep: a steep mid-ramp would
+           itself draw a visible straight contour line inside the edge.
+           Applied in drawParticles only as a particle settles home, so
+           the scattered swarm itself stays full-strength. */
+        var eu = Math.min(1, Math.min(x, cols - 1 - x) / Math.max(1, cols * 0.14));
+        var ev = Math.min(1, Math.min(y, rows - 1 - y) / Math.max(1, rows * 0.14));
+        var eRaw = Math.pow(eu * ev, 0.75);
+        var edgeFade = Math.pow(eRaw, 1.5);
+        if (lum < 70) {
+          edgeFade *= 1 - (1 - edgeFade) * (1 - (0.2 + 0.8 * (lum / 70)));
+        }
         var p = {
           tx: rect.x + (x + 0.5) * cell,
           ty: rect.y + (y + 0.5) * (rect.h / rows),
+          edge: edgeFade,
           x: 0, y: 0, vx: 0, vy: 0,
           sx: 0, sy: 0,                 // scattered spawn anchor
           dx0: 0, dy0: 0,               // drift position when convergence starts
@@ -1048,7 +1066,7 @@
   function drawParticles(t, dt, realDt) {
     var elapsed = t - startAt;
     var dotR = Math.max(0.7, cell * 0.34);
-    var i, p, alpha, px, py, scale, hidden;
+    var i, p, alpha, px, py, scale, hidden, settle;
     if (mode === "ascii") {
       ctx.font = "600 " + Math.max(4, cell * 1.12) + "px ui-monospace, Menlo, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -1085,7 +1103,7 @@
 
     for (i = 0; i < particles.length; i++) {
       p = particles[i];
-      alpha = 1; scale = 1; px = p.x; py = p.y; hidden = false;
+      alpha = 1; scale = 1; px = p.x; py = p.y; hidden = false; settle = 1;
 
       if (animStyle === "swarm") {
         /* Position is a pure function of elapsed clock time — scattered
@@ -1097,8 +1115,10 @@
           px = p._driftX; py = p._driftY;
           alpha = 0.72 + 0.28 * Math.sin(t * 2.1 + p.phase);
           scale = 0.92;
+          settle = 0;
         } else if (assembling && elapsed < p.delay + p.travel) {
           var u = (elapsed - p.delay) / p.travel;
+          settle = u;
           var e = u * u * (3 - 2 * u);          // smoothstep: gentle out, gentle landing
           var inv = 1 - e;
           px = inv * inv * p.dx0 + 2 * inv * e * p.cx + e * e * p.tx;
@@ -1124,6 +1144,7 @@
            style's own motion takes over at full strength. */
         var ip = Math.min(1, Math.max(0,
           (elapsed - p.delay) / (scatterHold() + 1.1)));
+        settle = ip;
         var ie = 1 - Math.pow(1 - ip, 3);
         var bx = p.sx + (p.tx - p.sx) * ie;
         var by = p.sy + (p.ty - p.sy) * ie;
@@ -1143,6 +1164,7 @@
         var fallT = assembling ? Math.max(0, elapsed - p.delay) : 1e9;
         p.y = Math.min(p.ty, p.sy + (520 + scatterAmt * 4.2) * fallT);
         px = p.tx; py = p.y;
+        settle = Math.max(0, Math.min(1, 1 - (p.ty - p.y) / 140));
         alpha = p.y < p.ty - 2 ? 0.95 : 0.85 + 0.15 * Math.sin(t * 2 + p.phase);
         if (py < -10) hidden = true;
       } else { // static
@@ -1209,11 +1231,20 @@
       }
       if (hidden) continue;
 
+      /* Edge feather, faded in as the particle settles (settle 0 while
+         scattered, 1 at home): outer dots shrink and turn transparent
+         so the portrait dissolves into the background with no straight
+         rectangular boundary, on photo and ready-made backgrounds alike.
+         Multiplied after the alpha floor below, or the floor would keep
+         the edge dots visible as a slab outline. */
+      var feather = 1 - settle * (1 - p.edge);
+      if (feather < 0.015) continue;
+      scale *= 0.3 + 0.7 * feather;
       var photoBg = isPhotoBackground();
       var dim = photoBg ? 0.62 + 0.38 * Math.min(1, p.lum / 140)
                        : 0.35 + 0.65 * Math.min(1, p.lum / 150);
       ctx.globalAlpha = Math.max(photoBg ? 0.10 : 0.06,
-        Math.min(1, alpha * dim * (photoBg ? 1.12 : 1)));
+        Math.min(1, alpha * dim * (photoBg ? 1.12 : 1))) * feather;
       ctx.fillStyle = photoBg
         ? "rgb(" + Math.min(255, p.col[0] * 1.14 + 12) + "," +
                    Math.min(255, p.col[1] * 1.14 + 12) + "," +
@@ -1263,9 +1294,9 @@
     ctx.translate(cx, cy);
     ctx.scale(1, ry / rx);
     var g = ctx.createRadialGradient(0, 0, rx * 0.22, 0, 0, rx);
-    g.addColorStop(0, "rgba(2,5,3,.40)");
-    g.addColorStop(0.55, "rgba(2,5,3,.28)");
-    g.addColorStop(0.82, "rgba(2,5,3,.11)");
+    g.addColorStop(0, "rgba(2,5,3,.30)");
+    g.addColorStop(0.55, "rgba(2,5,3,.20)");
+    g.addColorStop(0.82, "rgba(2,5,3,.07)");
     g.addColorStop(1, "rgba(2,5,3,0)");
     ctx.fillStyle = g;
     ctx.beginPath();
