@@ -43,6 +43,7 @@
       "anim anim"
       "palette palette"
       "detail detail"
+      "scatter scatter"
       "savepng savevideo"
       "share share"
       "sharebox sharebox"
@@ -133,7 +134,9 @@
   select { appearance: none; -webkit-appearance: none; padding-right: 30px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%239a9aa5' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat; background-position: right 11px center; }
-  .detailWrap { grid-area: detail; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #b9b9c2; padding: 0 2px; min-height: 38px; min-width: 0; }
+  .scatterWrap { grid-area: scatter; }
+  .detailWrap { grid-area: detail; }
+  .detailWrap, .scatterWrap { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #b9b9c2; padding: 0 2px; min-height: 38px; min-width: 0; }
   input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; width: auto; height: 5px; border-radius: 99px;
     background: linear-gradient(90deg, #6366f1 var(--fill,71%), #3a3a44 var(--fill,71%)); outline: none; cursor: pointer; }
   input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 17px; height: 17px; border-radius: 50%;
@@ -171,13 +174,14 @@
         "pause anim anim"
         "palette caption caption"
         "settext detail detail"
+        "scatter scatter scatter"
         "savepng savevideo share"
         "sharebox sharebox sharebox"
         "hide hide hide";
     }
     button, select, input[type="text"] { font-size: 12px; padding: 7px 6px; min-height: 36px; }
     select { padding-right: 20px; background-position: right 7px center; }
-    .detailWrap { min-height: 36px; gap: 7px; font-size: 12px; }
+    .detailWrap, .scatterWrap { min-height: 36px; gap: 7px; font-size: 12px; }
     #showBtn { top: 48px; left: 10px; }
     #toast { max-width: calc(100vw - 24px); white-space: normal; text-align: center; }
   }
@@ -213,6 +217,9 @@
   </select>
   <label class="detailWrap">Detail
     <input id="detailRange" type="range" min="60" max="220" step="5" value="160" aria-label="Detail" />
+  </label>
+  <label class="scatterWrap">Scatter&nbsp;<span id="scatterVal">70</span>
+    <input id="scatterRange" type="range" min="0" max="100" step="5" value="70" aria-label="Scatter amount" />
   </label>
   <button id="savePngBtn" type="button">Save PNG</button>
   <button id="saveVideoBtn" type="button" title="Replay and record the swarm animation as a video">Save Video</button>
@@ -256,7 +263,8 @@
   var uploadBtn = $("uploadBtn"), modeBtn = $("modeBtn"), replayBtn = $("replayBtn"),
       pauseBtn = $("pauseBtn"), captionInput = $("captionInput"), setTextBtn = $("setTextBtn"),
       animSelect = $("animSelect"), paletteSelect = $("paletteSelect"),
-      detailRange = $("detailRange"), savePngBtn = $("savePngBtn"),
+      detailRange = $("detailRange"), scatterRange = $("scatterRange"),
+      scatterVal = $("scatterVal"), savePngBtn = $("savePngBtn"),
       saveVideoBtn = $("saveVideoBtn"), hideBtn = $("hideBtn"), showBtn = $("showBtn"),
       panel = $("panel"), hint = $("hint"), fileInput = $("fileInput"),
       dropVeil = $("dropVeil"), toast = $("toast"),
@@ -278,6 +286,8 @@
   var animStyle = "swarm";
   var palette = "original";
   var detail = 160;
+  var scatterAmt = 70;             // 0 = minimal/quick, 100 = full-screen, longest scatter
+  var assembling = false;          // true while a scatter-then-assemble intro is armed
   var caption = "ABHIJEET";
   var paused = false;
   var animClock = 0;               // seconds, advances only when not paused
@@ -309,6 +319,21 @@
     toast.classList.add("on");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.classList.remove("on"); }, 2600);
+  }
+
+  /* Scatter-then-assemble timing, driven by the Scatter slider.
+     Default (70): ~1.3s scattered drift, then staggered convergence,
+     portrait settled at ~3.9s. 0: almost no hold, quick assemble.
+     100: 1.8s hold, widest spread, slowest gather. */
+  function scatterHold() { return 0.1 + (scatterAmt / 100) * 1.7; }
+  function scatterStagger() { return 0.25 + (scatterAmt / 100) * 0.95; }
+  function introDuration() { return scatterHold() + scatterStagger() + 1.7; }
+  function captionDelay() {
+    if (animStyle === "swarm") return Math.max(0.8, introDuration() - 0.7);
+    if (animStyle === "matrix") return scatterHold() * 0.55 + 1.4;
+    if (animStyle === "typewriter") return scatterHold() * 0.55 + 2.2;
+    if (animStyle === "shimmer" || animStyle === "wave") return scatterHold() + 0.9;
+    return 0.3; // static
   }
 
   /* ---------- demo artwork (original, procedural) ---------- */
@@ -474,6 +499,8 @@
           tx: rect.x + (x + 0.5) * cell,
           ty: rect.y + (y + 0.5) * (rect.h / rows),
           x: 0, y: 0, vx: 0, vy: 0,
+          sx: 0, sy: 0,                 // scattered spawn anchor
+          wPhase: 0, wSpeed: 1, wRad: 10, // wander while scattered
           ox: 0, oy: 0, ovx: 0, ovy: 0,   // cursor-displacement offset + velocity
           r: r, g: g, b: b, lum: lum,
           col: paletteColor(r, g, b, lum),
@@ -487,26 +514,51 @@
       }
     }
     startAt = animClock;
-    captionBorn = animClock + (assemble ? 1.6 : 0);
+    captionBorn = animClock + (assemble ? captionDelay() : 0);
     scatter(assemble);
   }
 
   function scatter(assemble) {
-    var i, p;
-    for (i = 0; i < particles.length; i++) {
-      p = particles[i];
+    assembling = !!assemble;
+    var f = scatterAmt / 100;
+    var hold = scatterHold(), stag = scatterStagger();
+    /* Spawn cloud: at Scatter 0 a tight cloud inside the portrait,
+       at 100 (and already mostly at the default 70) spread across the
+       whole viewport, well beyond the portrait bounds. */
+    var spread = Math.pow(f, 0.75);
+    var cx = (rect.x + rect.w / 2) + (W / 2 - (rect.x + rect.w / 2)) * spread;
+    var cy = (rect.y + rect.h / 2) + (H / 2 - (rect.y + rect.h / 2)) * spread;
+    var halfX = rect.w * 0.55 + (W * 0.52 - rect.w * 0.55) * spread;
+    var halfY = rect.h * 0.55 + (H * 0.52 - rect.h * 0.55) * spread;
+    for (var i = 0; i < particles.length; i++) {
+      var p = particles[i];
       p.vx = 0; p.vy = 0;
       p.ox = 0; p.oy = 0; p.ovx = 0; p.ovy = 0;
-      if (!assemble || animStyle === "static" || animStyle === "shimmer" || animStyle === "wave" || animStyle === "typewriter") {
+      p.wPhase = Math.random() * Math.PI * 2;
+      p.wSpeed = 0.5 + Math.random() * 0.9;
+      p.wRad = (6 + Math.random() * 22) * (0.3 + 0.7 * f);
+      if (!assemble || animStyle === "static") {
+        p.sx = p.tx; p.sy = p.ty;
         p.x = p.tx; p.y = p.ty;
+        p.delay = 0;
       } else if (animStyle === "matrix") {
-        p.x = p.tx;
-        p.y = p.ty - (140 + Math.random() * H * 0.75);
-      } else { // fluid swarm: scattered cloud around the portrait
-        var ang = Math.random() * Math.PI * 2;
-        var rad = (0.25 + Math.random() * 0.85) * Math.max(rect.w, rect.h) * 0.62;
-        p.x = rect.x + rect.w / 2 + Math.cos(ang) * rad * 0.9;
-        p.y = rect.y + rect.h / 2 + Math.sin(ang) * rad * 0.72;
+        // rain starts higher and later the more scatter is dialled in
+        p.sx = p.tx;
+        p.sy = p.ty - (120 + Math.random() * H * (0.35 + 0.85 * f));
+        p.x = p.sx; p.y = p.sy;
+        p.delay = hold * 0.55 + p.colIdx * (0.5 + 0.5 * f);
+      } else if (animStyle === "typewriter") {
+        p.sx = p.tx; p.sy = p.ty;
+        p.x = p.tx; p.y = p.ty;
+        p.delay = hold * 0.55;
+      } else {
+        // fluid swarm / shimmer / wave: spawn scattered across the screen
+        p.sx = cx + (Math.random() * 2 - 1) * halfX;
+        p.sy = cy + (Math.random() * 2 - 1) * halfY;
+        p.x = p.sx; p.y = p.sy;
+        p.delay = animStyle === "swarm"
+          ? hold + Math.random() * stag
+          : Math.random() * stag * 0.7;
       }
     }
   }
@@ -635,7 +687,22 @@
       alpha = 1; scale = 1; px = p.x; py = p.y; hidden = false;
 
       if (animStyle === "swarm") {
-        if (!paused && elapsed > p.delay) {
+        if (assembling && elapsed <= p.delay) {
+          /* Scatter phase: drift and swirl around the scattered anchor,
+             no hint of the portrait yet. Velocity is tracked so the
+             convergence that follows starts from the drift motion. */
+          var wa = t * p.wSpeed + p.wPhase;
+          var wb = t * p.wSpeed * 0.37 + p.wPhase * 1.7;
+          px = p.sx + Math.cos(wa) * p.wRad + Math.cos(wb) * p.wRad * 0.6;
+          py = p.sy + Math.sin(wa) * p.wRad * 0.8 + Math.sin(wb) * p.wRad * 0.5;
+          p.x = px; p.y = py;
+          p.vx = (-Math.sin(wa) * p.wSpeed * p.wRad -
+                  Math.sin(wb) * p.wSpeed * 0.37 * p.wRad * 0.6) / 3.2;
+          p.vy = (Math.cos(wa) * p.wSpeed * p.wRad * 0.8 +
+                  Math.cos(wb) * p.wSpeed * 0.37 * p.wRad * 0.5) / 3.2;
+          alpha = 0.72 + 0.28 * Math.sin(t * 2.1 + p.phase);
+          scale = 0.92;
+        } else if (!paused && elapsed > p.delay) {
           var dx = p.tx - p.x, dy = p.ty - p.y;
           var k = 36, damp = Math.exp(-5.4 * dt);
           p.vx = (p.vx + dx * k * dt) * damp;
@@ -650,30 +717,41 @@
           p.y += p.vy * dt * 3.2;
           if (dist < 0.6 && Math.abs(p.vx) < 2 && Math.abs(p.vy) < 2) { p.x = p.tx; p.y = p.ty; }
         }
-        px = p.x; py = p.y;
-        // settled shimmer
-        alpha = 0.82 + 0.18 * Math.sin(t * 2.1 + p.phase);
+        if (!(assembling && elapsed <= p.delay)) {
+          px = p.x; py = p.y;
+          // settled shimmer
+          alpha = 0.82 + 0.18 * Math.sin(t * 2.1 + p.phase);
+        }
       } else if (animStyle === "typewriter") {
-        var prog = elapsed / 2.6;
+        var prog = (elapsed - (assembling ? p.delay : 0)) / 2.6;
         px = p.tx; py = p.ty;
         if (p.order > prog) hidden = true;
         var just = prog - p.order;
         alpha = Math.min(1, just * 22);
         scale = just < 0.02 ? 1.7 : 1;
         px = p.tx; py = p.ty;
-      } else if (animStyle === "shimmer") {
-        var tw = 0.5 + 0.5 * Math.sin(t * 3.2 + p.phase * 3);
-        alpha = 0.45 + 0.55 * tw;
-        scale = 0.8 + 0.45 * tw;
-        px = p.tx; py = p.ty;
-      } else if (animStyle === "wave") {
-        py = p.ty + Math.sin(p.tx * 0.018 - t * 3.4) * cell * 0.85;
-        px = p.tx + Math.cos(p.ty * 0.014 - t * 2.6) * cell * 0.4;
-        alpha = 0.78 + 0.22 * Math.sin(p.tx * 0.018 - t * 3.4 + 1.2);
-        scale = 1 + 0.22 * Math.sin(p.tx * 0.02 - t * 3.4);
+      } else if (animStyle === "shimmer" || animStyle === "wave") {
+        /* Gather from the scattered spawn into place first, then the
+           style's own motion takes over at full strength. */
+        var ip = Math.min(1, Math.max(0,
+          (elapsed - p.delay) / (scatterHold() + 1.1)));
+        var ie = 1 - Math.pow(1 - ip, 3);
+        var bx = p.sx + (p.tx - p.sx) * ie;
+        var by = p.sy + (p.ty - p.sy) * ie;
+        if (animStyle === "shimmer") {
+          var tw = 0.5 + 0.5 * Math.sin(t * 3.2 + p.phase * 3);
+          alpha = 0.45 + 0.55 * tw;
+          scale = 0.8 + 0.45 * tw;
+          px = bx; py = by;
+        } else {
+          py = by + Math.sin(p.tx * 0.018 - t * 3.4) * cell * 0.85 * ie;
+          px = bx + Math.cos(p.ty * 0.014 - t * 2.6) * cell * 0.4 * ie;
+          alpha = 0.78 + 0.22 * Math.sin(p.tx * 0.018 - t * 3.4 + 1.2);
+          scale = 1 + 0.22 * Math.sin(p.tx * 0.02 - t * 3.4);
+        }
       } else if (animStyle === "matrix") {
-        if (!paused && elapsed > p.colIdx * 0.7) {
-          var fall = 620 * dt;
+        if (!paused && elapsed > p.delay) {
+          var fall = (520 + scatterAmt * 4.2) * dt;
           if (p.y < p.ty) p.y = Math.min(p.ty, p.y + fall);
         }
         px = p.tx; py = p.y;
@@ -908,7 +986,7 @@
   function replay() {
     if (paused) togglePause(false);
     startAt = animClock;
-    captionBorn = animClock + 1.4;
+    captionBorn = animClock + captionDelay();
     scatter(true);
   }
   replayBtn.addEventListener("click", replay);
@@ -945,6 +1023,8 @@
   function syncRangeFill() {
     var pct = (detailRange.value - detailRange.min) / (detailRange.max - detailRange.min) * 100;
     detailRange.style.setProperty("--fill", pct + "%");
+    var spct = (scatterRange.value - scatterRange.min) / (scatterRange.max - scatterRange.min) * 100;
+    scatterRange.style.setProperty("--fill", spct + "%");
   }
   var detailTimer = 0;
   detailRange.addEventListener("input", function () {
@@ -954,6 +1034,16 @@
     detailTimer = setTimeout(function () { buildParticles(false); }, 140);
   });
   syncRangeFill();
+
+  var scatterTimer = 0;
+  scatterRange.addEventListener("input", function () {
+    scatterAmt = parseInt(scatterRange.value, 10);
+    scatterVal.textContent = scatterAmt;
+    syncRangeFill();
+    // Replay shortly after the slider settles so the new scatter shows.
+    clearTimeout(scatterTimer);
+    scatterTimer = setTimeout(replay, 380);
+  });
 
   function download(blob, name) {
     var a = document.createElement("a");
@@ -996,7 +1086,8 @@
     saveVideoBtn.textContent = "Recording…";
     replay();
     rec.start(200);
-    setTimeout(function () { if (rec.state !== "inactive") rec.stop(); }, 4600);
+    var recMs = Math.max(3600, Math.min(6500, (captionDelay() + 1.5) * 1000));
+    setTimeout(function () { if (rec.state !== "inactive") rec.stop(); }, recMs);
   });
 
   function setUiHidden(hidden) {
@@ -1048,7 +1139,8 @@
         mode: mode,
         style: animStyle,
         palette: palette,
-        detail: detail
+        detail: detail,
+        scatter: scatterAmt
       };
     } catch (e) {
       sharing = false;
@@ -1124,12 +1216,16 @@
     if (palettes.indexOf(data.palette) > -1) palette = data.palette;
     var d = parseInt(data.detail, 10);
     if (!isNaN(d)) detail = Math.max(60, Math.min(220, d));
+    var sc = parseInt(data.scatter, 10);
+    if (!isNaN(sc)) scatterAmt = Math.max(0, Math.min(100, sc));
     caption = typeof data.caption === "string" ? data.caption.trim().toUpperCase().slice(0, 24) : "";
     // Keep the (hidden) controls in sync with what is on screen.
     modeBtn.textContent = mode === "drone" ? "Mode: Drone" : "Mode: ASCII";
     animSelect.value = animStyle;
     paletteSelect.value = palette;
     detailRange.value = detail;
+    scatterRange.value = scatterAmt;
+    scatterVal.textContent = scatterAmt;
     syncRangeFill();
     captionInput.value = caption;
   }
@@ -1210,7 +1306,7 @@
       lastPanelH = h;
       clearTimeout(roTimer);
       roTimer = setTimeout(function () {
-        buildParticles(animClock - startAt <= 3.2);
+        buildParticles(animClock - startAt <= introDuration());
       }, 120);
     }).observe(panel);
   }

@@ -57,6 +57,7 @@ export default async function handler(req, res) {
         style: cleanText(body.style, 40),
         palette: cleanText(body.palette, 40),
         detail: Number.isFinite(body.detail) ? Math.min(400, Math.max(40, body.detail)) : 160,
+        scatter: Number.isFinite(body.scatter) ? Math.min(100, Math.max(0, body.scatter)) : 70,
         createdAt: now.toISOString(),
         expiresAt,
       };
