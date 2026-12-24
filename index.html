@@ -321,13 +321,17 @@
     toastTimer = setTimeout(function () { toast.classList.remove("on"); }, 2600);
   }
 
-  /* Scatter-then-assemble timing, driven by the Scatter slider.
+  /* Scatter-then-assemble timing, driven by the Scatter slider and by
+     elapsed clock time only (never per-frame increments), so the intro
+     takes the same wall-clock time at any frame rate.
      Default (70): ~1.3s scattered drift, then staggered convergence,
-     portrait settled at ~3.9s. 0: almost no hold, quick assemble.
-     100: 1.8s hold, widest spread, slowest gather. */
+     every particle settled on its target by ~3.7s. 0: almost no hold,
+     quick assemble (~1.3s). 100: 1.8s hold, widest spread, slowest
+     gather, settled by ~4.7s. */
   function scatterHold() { return 0.1 + (scatterAmt / 100) * 1.7; }
   function scatterStagger() { return 0.25 + (scatterAmt / 100) * 0.95; }
-  function introDuration() { return scatterHold() + scatterStagger() + 1.7; }
+  function scatterTravel() { return 0.9 + (scatterAmt / 100) * 0.8; }
+  function introDuration() { return scatterHold() + scatterStagger() + scatterTravel(); }
   function captionDelay() {
     if (animStyle === "swarm") return Math.max(0.8, introDuration() - 0.7);
     if (animStyle === "matrix") return scatterHold() * 0.55 + 1.4;
@@ -500,6 +504,9 @@
           ty: rect.y + (y + 0.5) * (rect.h / rows),
           x: 0, y: 0, vx: 0, vy: 0,
           sx: 0, sy: 0,                 // scattered spawn anchor
+          dx0: 0, dy0: 0,               // drift position when convergence starts
+          cx: 0, cy: 0,                 // bezier control point for the flight home
+          travel: 1,                    // seconds of convergence flight
           wPhase: 0, wSpeed: 1, wRad: 10, // wander while scattered
           ox: 0, oy: 0, ovx: 0, ovy: 0,   // cursor-displacement offset + velocity
           r: r, g: g, b: b, lum: lum,
@@ -516,6 +523,16 @@
     startAt = animClock;
     captionBorn = animClock + (assemble ? captionDelay() : 0);
     scatter(assemble);
+  }
+
+  /* Where a particle drifts at absolute time t while scattered.
+     Pure function of time, so the scatter phase and the departure
+     point of the flight home agree at any frame rate. */
+  function driftXY(p, t) {
+    var wa = t * p.wSpeed + p.wPhase;
+    var wb = t * p.wSpeed * 0.37 + p.wPhase * 1.7;
+    p._driftX = p.sx + Math.cos(wa) * p.wRad + Math.cos(wb) * p.wRad * 0.6;
+    p._driftY = p.sy + Math.sin(wa) * p.wRad * 0.8 + Math.sin(wb) * p.wRad * 0.5;
   }
 
   function scatter(assemble) {
@@ -560,6 +577,24 @@
           ? hold + Math.random() * stag
           : Math.random() * stag * 0.7;
       }
+      /* Precompute the time-based flight home: depart from wherever the
+         drift has carried the particle at its delay moment, arc through
+         a bowed control point, and land exactly on target after
+         p.travel seconds — no spring tail, no stray dots. */
+      if (assemble && animStyle === "swarm") {
+        driftXY(p, startAt + p.delay);
+        p.dx0 = p._driftX; p.dy0 = p._driftY;
+      } else {
+        p.dx0 = p.sx; p.dy0 = p.sy;
+      }
+      var fdx = p.tx - p.dx0, fdy = p.ty - p.dy0;
+      var fdist = Math.sqrt(fdx * fdx + fdy * fdy) || 1;
+      var hsh = Math.sin(p.phase * 12.9898) * 43758.5453;
+      hsh = hsh - Math.floor(hsh);
+      var bow = Math.min(110, fdist * 0.22) * (hsh - 0.5) * 2;
+      p.cx = (p.dx0 + p.tx) / 2 + (-fdy / fdist) * bow;
+      p.cy = (p.dy0 + p.ty) / 2 + (fdx / fdist) * bow;
+      p.travel = scatterTravel() * (0.85 + 0.15 * Math.random());
     }
   }
 
@@ -687,41 +722,29 @@
       alpha = 1; scale = 1; px = p.x; py = p.y; hidden = false;
 
       if (animStyle === "swarm") {
+        /* Position is a pure function of elapsed clock time — scattered
+           drift until p.delay, then a fixed-duration eased flight along
+           a bowed path, then exactly on target. Frame rate cannot
+           stretch or shorten the assembly. */
         if (assembling && elapsed <= p.delay) {
-          /* Scatter phase: drift and swirl around the scattered anchor,
-             no hint of the portrait yet. Velocity is tracked so the
-             convergence that follows starts from the drift motion. */
-          var wa = t * p.wSpeed + p.wPhase;
-          var wb = t * p.wSpeed * 0.37 + p.wPhase * 1.7;
-          px = p.sx + Math.cos(wa) * p.wRad + Math.cos(wb) * p.wRad * 0.6;
-          py = p.sy + Math.sin(wa) * p.wRad * 0.8 + Math.sin(wb) * p.wRad * 0.5;
-          p.x = px; p.y = py;
-          p.vx = (-Math.sin(wa) * p.wSpeed * p.wRad -
-                  Math.sin(wb) * p.wSpeed * 0.37 * p.wRad * 0.6) / 3.2;
-          p.vy = (Math.cos(wa) * p.wSpeed * p.wRad * 0.8 +
-                  Math.cos(wb) * p.wSpeed * 0.37 * p.wRad * 0.5) / 3.2;
+          driftXY(p, t);
+          px = p._driftX; py = p._driftY;
           alpha = 0.72 + 0.28 * Math.sin(t * 2.1 + p.phase);
           scale = 0.92;
-        } else if (!paused && elapsed > p.delay) {
-          var dx = p.tx - p.x, dy = p.ty - p.y;
-          var k = 36, damp = Math.exp(-5.4 * dt);
-          p.vx = (p.vx + dx * k * dt) * damp;
-          p.vy = (p.vy + dy * k * dt) * damp;
-          // gentle fluid swirl while travelling
-          var dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist > 14) {
-            p.vx += (-dy / dist) * 26 * dt;
-            p.vy += (dx / dist) * 26 * dt;
-          }
-          p.x += p.vx * dt * 3.2;
-          p.y += p.vy * dt * 3.2;
-          if (dist < 0.6 && Math.abs(p.vx) < 2 && Math.abs(p.vy) < 2) { p.x = p.tx; p.y = p.ty; }
-        }
-        if (!(assembling && elapsed <= p.delay)) {
-          px = p.x; py = p.y;
-          // settled shimmer
+        } else if (assembling && elapsed < p.delay + p.travel) {
+          var u = (elapsed - p.delay) / p.travel;
+          var e = u * u * (3 - 2 * u);          // smoothstep: gentle out, gentle landing
+          var inv = 1 - e;
+          px = inv * inv * p.dx0 + 2 * inv * e * p.cx + e * e * p.tx;
+          py = inv * inv * p.dy0 + 2 * inv * e * p.cy + e * e * p.ty;
+          alpha = (0.72 + 0.28 * Math.sin(t * 2.1 + p.phase)) * (1 - u) +
+                  (0.82 + 0.18 * Math.sin(t * 2.1 + p.phase)) * u;
+          scale = 0.92 + 0.08 * u;
+        } else {
+          px = p.tx; py = p.ty;                 // settled, no stray tail
           alpha = 0.82 + 0.18 * Math.sin(t * 2.1 + p.phase);
         }
+        p.x = px; p.y = py;
       } else if (animStyle === "typewriter") {
         var prog = (elapsed - (assembling ? p.delay : 0)) / 2.6;
         px = p.tx; py = p.ty;
@@ -750,10 +773,9 @@
           scale = 1 + 0.22 * Math.sin(p.tx * 0.02 - t * 3.4);
         }
       } else if (animStyle === "matrix") {
-        if (!paused && elapsed > p.delay) {
-          var fall = (520 + scatterAmt * 4.2) * dt;
-          if (p.y < p.ty) p.y = Math.min(p.ty, p.y + fall);
-        }
+        // fall distance from elapsed time, not accumulated frames
+        var fallT = assembling ? Math.max(0, elapsed - p.delay) : 1e9;
+        p.y = Math.min(p.ty, p.sy + (520 + scatterAmt * 4.2) * fallT);
         px = p.tx; py = p.y;
         alpha = p.y < p.ty - 2 ? 0.95 : 0.85 + 0.15 * Math.sin(t * 2 + p.phase);
         if (py < -10) hidden = true;
@@ -862,9 +884,15 @@
   function frame(ts) {
     requestAnimationFrame(frame);
     if (!lastTs) lastTs = ts;
-    var dt = Math.min(0.05, (ts - lastTs) / 1000);
+    var rawDt = Math.max(0, (ts - lastTs) / 1000);
     lastTs = ts;
-    if (!paused) animClock += dt;
+    /* The animation clock tracks real elapsed time, uncapped: capping
+       it per frame made the whole intro run in slow motion on slow
+       devices (at 5fps a 0.05s cap stretches time 4x). Only the
+       cosmetic simulations (fireworks, cursor spring) use a capped dt
+       for stability; particle assembly reads animClock directly. */
+    if (!paused) animClock += rawDt;
+    var dt = Math.min(0.05, rawDt);
     drawBackground(animClock);
     drawFireworks(paused ? 0 : dt);
     drawParticles(animClock, paused ? 0 : dt, dt);
