@@ -1209,18 +1209,18 @@
       }
       if (hidden) continue;
 
-      var busyBg = isBusyBackground();
-      var dim = busyBg ? 0.62 + 0.38 * Math.min(1, p.lum / 140)
+      var framedBg = isFramedBackground();
+      var dim = framedBg ? 0.62 + 0.38 * Math.min(1, p.lum / 140)
                        : 0.35 + 0.65 * Math.min(1, p.lum / 150);
-      ctx.globalAlpha = Math.max(busyBg ? 0.10 : 0.06,
-        Math.min(1, alpha * dim * (busyBg ? 1.12 : 1)));
-      ctx.fillStyle = busyBg
+      ctx.globalAlpha = Math.max(framedBg ? 0.10 : 0.06,
+        Math.min(1, alpha * dim * (framedBg ? 1.12 : 1)));
+      ctx.fillStyle = framedBg
         ? "rgb(" + Math.min(255, p.col[0] * 1.14 + 12) + "," +
                    Math.min(255, p.col[1] * 1.14 + 12) + "," +
                    Math.min(255, p.col[2] * 1.14 + 12) + ")"
         : "rgb(" + p.col[0] + "," + p.col[1] + "," + p.col[2] + ")";
       if (mode === "drone") {
-        var r = dotR * scale * (busyBg ? 1.1 : 1) * (0.55 + 0.45 * Math.min(1, p.lum / 180));
+        var r = dotR * scale * (framedBg ? 1.1 : 1) * (0.55 + 0.45 * Math.min(1, p.lum / 180));
         ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
         if (p.lum > 165 && animStyle !== "static" && glow < 0.25) { // soft glow (not on displaced rim particles)
           ctx.globalAlpha *= 0.22;
@@ -1234,12 +1234,15 @@
     ctx.globalAlpha = 1;
   }
 
-  /* Busy backgrounds (photo / aurora / matrix / nebula) get a strong
-     dark backdrop panel behind the portrait and brighter particles;
-     Pure Black / Midnight City / Starry stay subtle. */
-  function isBusyBackground() {
-    return !!BG_PHOTOS[backgroundId] || backgroundId === "aurora" ||
-           backgroundId === "matrix" || backgroundId === "nebula";
+  /* Split treatment by background type:
+     - PHOTO backgrounds (the user's reference images) get the framed
+       look: blurred/dimmed backdrop + dark frame panel + brighter
+       particles, so the portrait stays clear over the photo.
+     - READY-MADE scenes (Midnight City, Pure Black, Starry Sky, Lime
+       Aurora, Matrix Rain, Nebula) keep their original full-screen
+       look: portrait directly on the scene, no frame/backdrop box. */
+  function isFramedBackground() {
+    return !!BG_PHOTOS[backgroundId];
   }
   function roundRectPath(x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2);
@@ -1254,14 +1257,14 @@
   /* Layering contract (also what Save PNG/Video and share view capture):
        1. background scene   2. fireworks + skyline
        3. this backdrop      4. particles   5. caption
-     Nothing from the background is ever drawn over the portrait. */
+     Nothing from the background is ever drawn over the portrait.
+     The dark frame panel is drawn ONLY for photo backgrounds;
+     ready-made scenes show the portrait directly on the full-screen
+     scene exactly as they did originally (no frame, no backdrop box). */
   function drawPortraitBackdrop() {
     if (!rect.w || !rect.h) return;
-    var busy = isBusyBackground();
-    var fillA = backgroundId === "pure-black" ? 0.0
-      : backgroundId === "midnight-city" ? 0.42
-      : backgroundId === "starry" ? 0.55
-      : BG_PHOTOS[backgroundId] ? 0.86 : 0.83;
+    if (!isFramedBackground()) return;
+    var fillA = 0.86;
     var padX = Math.max(14, Math.min(34, rect.w * 0.045));
     var padY = Math.max(14, Math.min(30, rect.h * 0.035));
     var capY = caption ? Math.min(H - bottomPad - 26,
@@ -1298,16 +1301,15 @@
         rect.x + rect.w / 2, rect.y + rect.h / 2,
         Math.max(rect.w, rect.h) * 0.72);
       vg.addColorStop(0, "rgba(0,0,0,0)");
-      vg.addColorStop(1, "rgba(0,0,0," + (busy ? 0.34 : 0.22) + ")");
+      vg.addColorStop(1, "rgba(0,0,0,0.34)");
       ctx.fillStyle = vg;
       ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       ctx.restore();
       ctx.save();
     }
-    /* Thin professional frame: lime-tinted on busy backgrounds,
-       barely-there white on the dark scenes. */
+    /* Thin lime-tinted frame around the photo-background panel. */
     roundRectPath(x0, y0, x1 - x0, y1 - y0, radius);
-    ctx.strokeStyle = busy ? "rgba(163,230,53,.30)" : "rgba(255,255,255,.10)";
+    ctx.strokeStyle = "rgba(163,230,53,.30)";
     ctx.lineWidth = 1;
     ctx.stroke();
     roundRectPath(x0 + 1, y0 + 1, (x1 - x0) - 2, (y1 - y0) - 2, radius - 1);
@@ -1328,8 +1330,8 @@
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     try { ctx.letterSpacing = Math.round(size * 0.32) + "px"; } catch (e) {}
     ctx.fillStyle = "#ffffff";
-    if (isBusyBackground()) {
-      // Busy background: strong dark shadow keeps the white caption readable.
+    if (isFramedBackground()) {
+      // Photo background: strong dark shadow keeps the white caption readable in the frame.
       ctx.shadowColor = "rgba(0,0,0,.9)";
       ctx.shadowBlur = 14;
       ctx.fillText(caption, rect.x + rect.w / 2, y);
