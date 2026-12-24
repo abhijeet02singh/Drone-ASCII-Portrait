@@ -49,6 +49,8 @@
   .brandTitle { font-size: 15px; font-weight: 700; letter-spacing: .01em; color: var(--white); white-space: nowrap; }
   #credit { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
   #credit b { color: var(--lime); font-weight: 650; }
+  #credit a { color: var(--lime); font-weight: 650; text-decoration: none; }
+  #credit a:hover, #credit a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
   /* Share view: header shrinks to just the credit pill. */
   body.view-mode #header { width: auto; border-radius: 999px; padding: 8px 16px; }
   body.view-mode .logoMark, body.view-mode .brandTitle { display: none; }
@@ -381,7 +383,7 @@
   <div class="logoMark"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><circle cx="10" cy="7" r="2.1" fill="#a3e635"/><circle cx="16" cy="7" r="2.4" fill="#ffffff"/><circle cx="22" cy="7" r="2.1" fill="#a3e635"/><circle cx="7" cy="13" r="2.1" fill="#a3e635"/><circle cx="13" cy="13" r="2.6" fill="#a3e635"/><circle cx="19" cy="13" r="2.6" fill="#ffffff"/><circle cx="25" cy="13" r="2.1" fill="#84cc16"/><circle cx="7" cy="19" r="2.1" fill="#84cc16"/><circle cx="13" cy="19" r="2.6" fill="#ffffff"/><circle cx="19" cy="19" r="2.6" fill="#a3e635"/><circle cx="25" cy="19" r="2.1" fill="#a3e635"/><circle cx="10" cy="25" r="2.1" fill="#ffffff"/><circle cx="16" cy="25" r="2.4" fill="#a3e635"/><circle cx="22" cy="25" r="2.1" fill="#ffffff"/></svg></div>
   <div class="brandText">
     <div class="brandTitle">Drone ASCII Portrait</div>
-    <div id="credit">Developed by <b>Abhijeet</b></div>
+    <div id="credit">Developed by <a href="https://www.instagram.com/ankiit_singhh16" target="_blank" rel="noopener noreferrer" aria-label="ankiit_singhh16 on Instagram">ankiit_singhh16</a></div>
   </div>
 </header>
 <div id="hint">Showing demo artwork — click <b>Upload Photo</b>, drop an image, or move your cursor over the portrait</div>
