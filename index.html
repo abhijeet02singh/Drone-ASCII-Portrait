@@ -227,7 +227,7 @@
       <button id="copyLinkBtn" type="button">Copy</button>
     </div>
     <div id="shareStatus"></div>
-    <div class="shareNote">Anyone with the link sees only your result.</div>
+    <div class="shareNote">Anyone with the link sees only your result. Link expires in 7 days.</div>
   </div>
   <button id="hideBtn" type="button" title="Hide controls (H)">Hide UI</button>
 </div>
@@ -1137,6 +1137,11 @@
     showViewMessage("Loading shared portrait…", "Please wait a moment.", false);
     fetch("/api/share?id=" + encodeURIComponent(shareId))
       .then(function (res) {
+        if (res.status === 410) {
+          var expired = new Error("share expired");
+          expired.status = 410;
+          throw expired;
+        }
         if (!res.ok) throw new Error("share lookup failed: " + res.status);
         return res.json();
       })
@@ -1166,7 +1171,12 @@
         };
         img.src = data.image;
       })
-      .catch(function () {
+      .catch(function (err) {
+        if (err && err.status === 410) {
+          showViewMessage("This link has expired",
+            "Share links stay valid for 7 days, and this one has expired. Create your own drone portrait instead.", true);
+          return;
+        }
         showViewMessage("This share link was not found",
           "The link may be incomplete or the portrait may have been removed. Create your own drone portrait instead.", true);
       });
