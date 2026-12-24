@@ -95,6 +95,22 @@
     display: none; gap: 10px;
   }
   body.view-mode #viewBar { display: flex; }
+  /* Created / expiry dates for the shared link: a small muted line just
+     above Replay/Pause, shown only in view mode once the portrait loads. */
+  #viewDates {
+    position: fixed; z-index: 6; left: 50%; transform: translateX(-50%);
+    bottom: calc(68px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    display: none; max-width: calc(100vw - 24px); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; text-align: center;
+    font-size: 12px; line-height: 1.35; color: rgba(205,210,228,.78);
+    background: rgba(8,10,24,.55); border: 1px solid rgba(255,255,255,.07);
+    border-radius: 999px; padding: 4px 12px; backdrop-filter: blur(6px);
+    pointer-events: none;
+  }
+  body.view-mode #viewDates.on { display: block; }
+  @media (max-width: 760px) {
+    #viewDates { font-size: 11px; padding: 3px 10px; }
+  }
   #viewBar button {
     width: auto; min-width: 118px; min-height: 44px; padding: 10px 22px;
     border-radius: 999px; font-weight: 600; font-size: 14px;
@@ -239,6 +255,7 @@
   <button id="hideBtn" type="button" title="Hide controls (H)">Hide UI</button>
 </div>
 <button id="showBtn" type="button">Show controls</button>
+<div id="viewDates" aria-live="polite"></div>
 <div id="viewBar" role="toolbar" aria-label="Shared portrait controls">
   <button id="viewReplayBtn" type="button">Replay</button>
   <button id="viewPauseBtn" type="button">Pause</button>
@@ -272,6 +289,7 @@
       shareLinkInput = $("shareLinkInput"), copyLinkBtn = $("copyLinkBtn"),
       shareCloseBtn = $("shareCloseBtn"), shareStatus = $("shareStatus"),
       viewReplayBtn = $("viewReplayBtn"), viewPauseBtn = $("viewPauseBtn"),
+      viewDates = $("viewDates"),
       viewMsg = $("viewMsg"), viewMsgTitle = $("viewMsgTitle"),
       viewMsgText = $("viewMsgText"), createOwnLink = $("createOwnLink");
 
@@ -415,7 +433,7 @@
     // Portrait uses most of the viewport height: only the caption strip
     // (and any bottom safe-area padding) is reserved below it.
     // In view mode also reserve the Replay/Pause bar at the bottom.
-    var availH = Math.max(160, H - top - captionH - bottomPad - (viewMode ? 78 : 6));
+    var availH = Math.max(160, H - top - captionH - bottomPad - (viewMode ? 104 : 6));
     var availW = Math.max(160, W - reserve - 32);
     var w = availW, h = w / sourceAspect;
     if (h > availH) { h = availH; w = h * sourceAspect; }
@@ -1257,6 +1275,33 @@
     syncRangeFill();
     captionInput.value = caption;
   }
+  /* "Created 24 Dec 2026 • Expires 31 Dec 2026" under the shared portrait.
+     Dates are formatted in the viewer's local timezone. Older links may
+     not carry expiresAt — then expiry is createdAt + 7 days. If neither
+     date is usable the line simply stays hidden. */
+  function formatShareDate(d) {
+    try {
+      return new Intl.DateTimeFormat("en-GB",
+        { day: "numeric", month: "short", year: "numeric" }).format(d);
+    } catch (e) {
+      var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
+    }
+  }
+  function showShareDates(data) {
+    var created = data && data.createdAt ? new Date(data.createdAt) : null;
+    if (created && isNaN(created.getTime())) created = null;
+    var expires = data && data.expiresAt ? new Date(data.expiresAt) : null;
+    if (expires && isNaN(expires.getTime())) expires = null;
+    if (!expires && created) expires = new Date(created.getTime() + 7 * 24 * 60 * 60 * 1000);
+    var parts = [];
+    if (created) parts.push("Created " + formatShareDate(created));
+    if (expires) parts.push("Expires " + formatShareDate(expires));
+    if (!parts.length) { viewDates.classList.remove("on"); return; }
+    viewDates.textContent = parts.join(" • ");
+    viewDates.classList.add("on");
+  }
   function loadSharedPortrait() {
     showViewMessage("Loading shared portrait…", "Please wait a moment.", false);
     fetch("/api/share?id=" + encodeURIComponent(shareId))
@@ -1285,6 +1330,7 @@
           isDemo = false;
           hint.classList.add("gone");
           applySharedSettings(data);
+          showShareDates(data);
           viewMsg.classList.remove("on");
           if (paused) togglePause(false);
           buildParticles(true);   // swarm assembly, same as the creator saw
