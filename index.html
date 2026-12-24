@@ -234,8 +234,8 @@
   <label class="detailWrap">Detail
     <input id="detailRange" type="range" min="60" max="220" step="5" value="160" aria-label="Detail" />
   </label>
-  <label class="scatterWrap">Scatter&nbsp;<span id="scatterVal">70</span>
-    <input id="scatterRange" type="range" min="0" max="100" step="5" value="70" aria-label="Scatter amount" />
+  <label class="scatterWrap">Scatter&nbsp;<span id="scatterVal">100</span>
+    <input id="scatterRange" type="range" min="0" max="100" step="5" value="100" aria-label="Scatter amount" />
   </label>
   <button id="savePngBtn" type="button">Save PNG</button>
   <button id="saveVideoBtn" type="button" title="Replay and record the swarm animation as a video">Save Video</button>
@@ -304,7 +304,7 @@
   var animStyle = "swarm";
   var palette = "original";
   var detail = 160;
-  var scatterAmt = 70;             // 0 = minimal/quick, 100 = full-screen, longest scatter
+  var scatterAmt = 100;            // 0 = minimal/quick, 100 = beyond the edges, longest scatter (default)
   var assembling = false;          // true while a scatter-then-assemble intro is armed
   var caption = "ABHIJEET";
   var paused = false;
@@ -342,13 +342,14 @@
   /* Scatter-then-assemble timing, driven by the Scatter slider and by
      elapsed clock time only (never per-frame increments), so the intro
      takes the same wall-clock time at any frame rate.
-     Default (70): ~1.3s scattered drift, then staggered convergence,
-     every particle settled on its target by ~3.7s. 0: almost no hold,
-     quick assemble (~1.3s). 100: 1.8s hold, widest spread, slowest
-     gather, settled by ~4.7s. */
-  function scatterHold() { return 0.1 + (scatterAmt / 100) * 1.7; }
-  function scatterStagger() { return 0.25 + (scatterAmt / 100) * 0.95; }
-  function scatterTravel() { return 0.9 + (scatterAmt / 100) * 0.8; }
+     Default (100): ~2.15s fully scattered (no particle even starts
+     home before then), then staggered convergence, every particle
+     settled on its target by ~4.75s. 0: almost no hold, quick
+     assemble (~1.3s). Lower values scale the hold, stagger, spread
+     and drift down together. */
+  function scatterHold() { return 0.15 + (scatterAmt / 100) * 2.0; }
+  function scatterStagger() { return 0.25 + (scatterAmt / 100) * 0.8; }
+  function scatterTravel() { return 0.9 + (scatterAmt / 100) * 0.65; }
   function introDuration() { return scatterHold() + scatterStagger() + scatterTravel(); }
   function captionDelay() {
     if (animStyle === "swarm") return Math.max(0.8, introDuration() - 0.7);
@@ -505,6 +506,7 @@
           cx: 0, cy: 0,                 // bezier control point for the flight home
           travel: 1,                    // seconds of convergence flight
           wPhase: 0, wSpeed: 1, wRad: 10, // wander while scattered
+          orbit: 0,                     // slow swirl around screen centre while scattered
           ox: 0, oy: 0, ovx: 0, ovy: 0,   // cursor-displacement offset + velocity
           r: r, g: g, b: b, lum: lum,
           col: paletteColor(r, g, b, lum),
@@ -526,31 +528,47 @@
      Pure function of time, so the scatter phase and the departure
      point of the flight home agree at any frame rate. */
   function driftXY(p, t) {
+    /* The whole scattered cloud slowly swirls around the screen centre
+       (angle from elapsed time since this assembly began, so replay
+       always starts from the same cloud), on top of each particle's
+       own wander. Edge particles sweep the longest arcs. */
+    var ang = p.orbit * Math.max(0, t - startAt);
+    var ca = Math.cos(ang), sa = Math.sin(ang);
+    var rx = p.sx - W / 2, ry = p.sy - H / 2;
+    var bx = W / 2 + rx * ca - ry * sa;
+    var by = H / 2 + rx * sa + ry * ca;
     var wa = t * p.wSpeed + p.wPhase;
     var wb = t * p.wSpeed * 0.37 + p.wPhase * 1.7;
-    p._driftX = p.sx + Math.cos(wa) * p.wRad + Math.cos(wb) * p.wRad * 0.6;
-    p._driftY = p.sy + Math.sin(wa) * p.wRad * 0.8 + Math.sin(wb) * p.wRad * 0.5;
+    p._driftX = bx + Math.cos(wa) * p.wRad + Math.cos(wb) * p.wRad * 0.6;
+    p._driftY = by + Math.sin(wa) * p.wRad * 0.8 + Math.sin(wb) * p.wRad * 0.5;
   }
 
   function scatter(assemble) {
     assembling = !!assemble;
     var f = scatterAmt / 100;
     var hold = scatterHold(), stag = scatterStagger();
-    /* Spawn cloud: at Scatter 0 a tight cloud inside the portrait,
-       at 100 (and already mostly at the default 70) spread across the
-       whole viewport, well beyond the portrait bounds. */
-    var spread = Math.pow(f, 0.75);
+    /* Spawn cloud: at Scatter 0 a tight cloud inside the portrait;
+       at 100 it overshoots the viewport on every side (half-extents
+       0.58W / 0.60H around the screen centre), so dots fill all four
+       corners and edges and a share of them start slightly off-edge
+       and drift in during the swirl. The edge bias below pushes the
+       distribution outward as scatter rises, so the centre stays
+       sparse and no hint of the image is recognisable while scattered. */
+    var spread = Math.pow(f, 0.7);
     var cx = (rect.x + rect.w / 2) + (W / 2 - (rect.x + rect.w / 2)) * spread;
     var cy = (rect.y + rect.h / 2) + (H / 2 - (rect.y + rect.h / 2)) * spread;
-    var halfX = rect.w * 0.55 + (W * 0.52 - rect.w * 0.55) * spread;
-    var halfY = rect.h * 0.55 + (H * 0.52 - rect.h * 0.55) * spread;
+    var halfX = rect.w * 0.55 + (W * 0.58 - rect.w * 0.55) * spread;
+    var halfY = rect.h * 0.55 + (H * 0.60 - rect.h * 0.55) * spread;
+    var edgeExp = 1 - 0.32 * f;   // 1 = uniform, 0.68 at 100 = edge-heavy
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
       p.vx = 0; p.vy = 0;
       p.ox = 0; p.oy = 0; p.ovx = 0; p.ovy = 0;
       p.wPhase = Math.random() * Math.PI * 2;
-      p.wSpeed = 0.5 + Math.random() * 0.9;
-      p.wRad = (6 + Math.random() * 22) * (0.3 + 0.7 * f);
+      p.wSpeed = (0.55 + Math.random() * 1.25) * (0.6 + 0.65 * f);
+      p.wRad = (8 + Math.random() * 34) * (0.25 + 0.95 * f);
+      // one shared swirl direction, per-particle speed for shear
+      p.orbit = (0.03 + 0.11 * f) * (0.45 + Math.random() * 1.1);
       if (!assemble || animStyle === "static") {
         p.sx = p.tx; p.sy = p.ty;
         p.x = p.tx; p.y = p.ty;
@@ -558,7 +576,7 @@
       } else if (animStyle === "matrix") {
         // rain starts higher and later the more scatter is dialled in
         p.sx = p.tx;
-        p.sy = p.ty - (120 + Math.random() * H * (0.35 + 0.85 * f));
+        p.sy = p.ty - (120 + Math.random() * H * (0.35 + 1.1 * f));
         p.x = p.sx; p.y = p.sy;
         p.delay = hold * 0.55 + p.colIdx * (0.5 + 0.5 * f);
       } else if (animStyle === "typewriter") {
@@ -566,9 +584,11 @@
         p.x = p.tx; p.y = p.ty;
         p.delay = hold * 0.55;
       } else {
-        // fluid swarm / shimmer / wave: spawn scattered across the screen
-        p.sx = cx + (Math.random() * 2 - 1) * halfX;
-        p.sy = cy + (Math.random() * 2 - 1) * halfY;
+        // fluid swarm / shimmer / wave: spawn scattered across (and
+        // past) the screen, biased toward the edges/corners
+        var ux = Math.random() * 2 - 1, uy = Math.random() * 2 - 1;
+        p.sx = cx + (ux < 0 ? -1 : 1) * Math.pow(Math.abs(ux), edgeExp) * halfX;
+        p.sy = cy + (uy < 0 ? -1 : 1) * Math.pow(Math.abs(uy), edgeExp) * halfY;
         p.x = p.sx; p.y = p.sy;
         p.delay = animStyle === "swarm"
           ? hold + Math.random() * stag
@@ -588,7 +608,7 @@
       var fdist = Math.sqrt(fdx * fdx + fdy * fdy) || 1;
       var hsh = Math.sin(p.phase * 12.9898) * 43758.5453;
       hsh = hsh - Math.floor(hsh);
-      var bow = Math.min(110, fdist * 0.22) * (hsh - 0.5) * 2;
+      var bow = Math.min(90 + 110 * f, fdist * (0.16 + 0.18 * f)) * (hsh - 0.5) * 2;
       p.cx = (p.dx0 + p.tx) / 2 + (-fdy / fdist) * bow;
       p.cy = (p.dy0 + p.ty) / 2 + (fdx / fdist) * bow;
       p.travel = scatterTravel() * (0.85 + 0.15 * Math.random());
